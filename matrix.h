@@ -1,8 +1,7 @@
 #ifndef MATRIX_H
 #define MATRIX_H
 
-//#include <Arduino.h> //Wichtig, da ansonsten keine String-Objekte erzeugt werden können
-#include <math.h>
+#include "vector.h" //Matrix wird mit Vec3-Vektoren multipliziert, bindet auch Arduino.h ein
 
 ///////////////////////////////////////
 // Klassendeklaration UND Definition //
@@ -48,7 +47,7 @@ class Matr4x4
 
     //Access Operator (Accessor) (Operator [] überladen)
     //Zugriff auf die Koeffizienten der Matrix, ohne die Membervariable zu nennen
-    //Bsp: Matr4x4d mat; mat.m[0][3] = x; wird zu: mat[0][3] = x;
+    //Bsp: Matr4x4f mat; mat.m[0][3] = x; wird zu: mat[0][3] = x;
     //Jeweils ein Accessor für konstante und nicht konstante Objekte
     const T* operator [] (int i) const;
     T* operator [] (int i);
@@ -220,7 +219,7 @@ String Matr4x4<T>::printMatr4x4() const
 
 //Access Operator (Accessor) (Operator [] überladen)
 //Zugriff auf die Koeffizienten der Matrix, ohne die Membervariable zu nennen
-//Bsp: Matr4x4d mat; mat.m[0][3] = x; wird zu: mat[0][3] = x;
+//Bsp: Matr4x4f mat; mat.m[0][3] = x; wird zu: mat[0][3] = x;
 //Jeweils ein Accessor für konstante und nicht konstante Objekte
 template<typename T>
 const T* Matr4x4<T>::operator [] (int i) const
@@ -251,8 +250,8 @@ Matr4x4<T> Matr4x4<T>::operator * (const Matr4x4& x2) const
     return x3;
 }
 
-//Neuen Datentyp definieren mit Klasse Matr4x4 als double
-typedef Matr4x4<double> Matr4x4d;
+//Neuen Datentyp definieren mit Klasse Matr4x4 als float (schnell auf dem ESP32)
+typedef Matr4x4<float> Matr4x4f;
 
 #endif
 

@@ -1,51 +1,42 @@
 #ifndef LEG_H
 #define LEG_H
 
+#include "const.h"
 #include "functions.h"
-#include <math.h>
 #include "vector.h"
-#include "matrix.h"
-#include "basis.h"
-
-//Anzahl der Beine für die Initialisierung von Arrays
-#define A_BEINE 6
-#define A_GELENKE 3
 
 ////////////////////////
 // Klassendeklaration //
 ////////////////////////
 
-//Klasse für die Beine des Roboters
+//Klasse für die Berechnung der Gelenkwinkel eines Beins (inverse Kinematik)
 class Leg
 {
   //MEMBERVARIABEN
-  
+
   private:
 
-  //Werden beim Start initialisiert
-  //Beinnummer
-  int Nr_Leg;  
-  
+  //Nummer des Beins
+  //0: vorne links, 1: vorne rechts, 2: mitte links, 3: mitte rechts, 4: hinten links, 5: hinten rechts
+  int Nr_Leg;
+
   //Ausgabe der Kasse
-  //Beinwinkel werden im Bogenmass in einem Array gespeichert  
-  //0:Gamma: Hüftwinkel für Horizontalrotation des Beins
-  //positive Winkel führen das Bein nach vorne (positives x)
-  //Gamma ist Null, wenn das Bein in einer Linie mit der Vorder/-Rückseite der Basis ist (rotiert mit Basis)
-  //1:Alpha: Winkel zwischen Coxa und Femur
-  //Alpha ist Null, wenn das Coxa und Femur in einer Linie sind
-  //positive Winkel führen das Bein über diese Linie
-  //2:Beta: Winkel zwischen Femur und Tibia
+  //Beinwinkel werden im Bogenmass in einem Array gespeichert
+  //Gamma: Hüftwinkel für Horizontalrotation des Beins
+  //Alpha: Winkel zwischen Coxa und Femur
+  //Beta: Winkel zwischen Femur und Tibia
   //0:Gamma, 1:Alpha, 2:Beta
-  double Leg_Ang[A_GELENKE];
-  //Status der Beine (für Bein-LEDs)
-  //false: Vorgegebene Bewegung des Beins nicht möglich, zB. TCP zu weit weg (pro Bein) oder berechneter Winkel ist NAN/INF
-  //true: Bewegung kann mathematisch ausgeführt werden
+  float Leg_Ang[A_GELENKE];
+
+  //Status des Beins (für Bein-LEDs)
+  //false: TCP nicht erreichbar oder Berechnung fehlerhaft (NaN/INF)
+  //true: fehlerfrei
   bool Leg_Status;
-  
-  public:
 
   //KONSTRUKTOREN
-  
+
+  public:
+
   //Konstruktor ohne Parameter: mit 0 initialisieren
   Leg();
   //Beinnummer mit dem Konstruktor initialisieren
@@ -53,18 +44,15 @@ class Leg
 
   //KLASSENMETHODEN
 
-  //Methode berechnet die Winkel Gamma, Alpha und Beta für die Gelenke der Beine
-  //TCP: angestrebter TCP für das Bein
-  //P_G: Punkte P_G des Beins
-  //Vn_G0r: Normalisierter Nullwinkel für die Rotationsachsen Gamma
-  //Vn_B: Normalenvektor der Basisebene
-  void calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const Vec3d Vn_B);
-  
+  //Methode berechnet die Winkel Gamma, Alpha und Beta für die Gelenke des Beins
+  //TCP_b: angestrebter TCP für das Bein IM KÖRPERSYSTEM
+  //P0_G: Gelenk Gamma des Beins im Körpersystem
+  void calcLegAng(const Vec3f &TCP_b, const Vec3f &P0_G);
   //Getter für die Beinwinkel
-  double getLegAng(int nrjoint) const; 
+  float getLegAng(int nrjoint) const;
   //Getter für den Bein-Status
   bool getLegStat() const;
-  
+
   //Ausgabe der Beinwinkel als String
   String printLegAng() const;
 };

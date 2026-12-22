@@ -5,7 +5,7 @@
 //////////////
 
 //Pi
-const double Pi = 3.14159265359;
+const float Pi = 3.14159265f;
 
 ///////////////
 // GEOMETRIE //
@@ -17,7 +17,10 @@ const int L_FEM = 55;     //Länge Femur [mm]
 const int L_TIB = 80;     //Länge Tibiae [mm]
 //Radius der Gelenke Gama (Sechseck) vom Ursprung des Koordinatensystems im Roboterzentrum [mm]
 const int R_BASIS = 65;   //[mm]
-                            
+//Winkel der Beine um das Roboterzentrum [Grad], gemessen von der x-Achse (vorne) gegen den Uhrzeigersinn
+//Bein 0: vorne links, 1: vorne rechts, 2: mitte links, 3: mitte rechts, 4: hinten links, 5: hinten rechts
+const float LEG_Angle[A_BEINE] = {30.0f, 330.0f, 90.0f, 270.0f, 150.0f, 210.0f};
+
 ////////////
 // SERVOS //
 ////////////
@@ -28,48 +31,48 @@ const int R_BASIS = 65;   //[mm]
 //2: P_90
 //3: Servorichtung
 //4: P_Min
-//5: P_Max 
+//5: P_Max
 //Kalibrierung am 27.04.2021 bei 6V
 const int SERVO_Array[A_BEINE][A_GELENKE][6] =
 {
   //Bein 0: vorne links
-  { 
+  {
     //Gelenk Gamma 1
     {14, 888, 1206, -1, 1000, 2253},
     //Gelenk Alpha 2
     {13, 866, 820, -1, 800, 2044},
     //Gelenk Beta 3
-    {12, 896, 1291, 1, 650, 2300}, 
+    {12, 896, 1291, 1, 650, 2300},
   },
   //Bein 1: vorne rechts
-  { 
+  {
     {17, 825, 1825, 1, 874, 2029},
     {16, 907, 2096, 1, 860, 2150},
-    {15, 856, 1476, -1, 620, 2146}, 
+    {15, 856, 1476, -1, 620, 2146},
   },
   //Bein 2: mitte links
-  { 
+  {
     {11, 884, 666, -1, 900, 2282},
     {10, 880, 829, -1, 651, 2120},
-    {9, 935, 1282, 1, 650, 2250}, 
+    {9, 935, 1282, 1, 650, 2250},
   },
   //Bein 3: mitte rechts
-  { 
+  {
     {8, 844, 2345, 1, 850, 2170},
     {7, 803, 2037, 1, 900, 2150},
-    {6, 819, 1635, -1, 750, 2300}, 
+    {6, 819, 1635, -1, 750, 2300},
   },
   //Bein 4: hinten links
-  { 
+  {
     {5, 866, 128, -1, 870, 2200},
     {4, 928, 820, -1, 760, 2150},
-    {3, 850, 1221, 1, 600, 2180}, 
+    {3, 850, 1221, 1, 600, 2180},
   },
   //Bein 5: hinten rechts
-  { 
+  {
     {2, 870, 2961, 1, 920, 2220},
     {1, 908, 2007, 1, 730, 2100},
-    {0, 863, 1563, -1, 600, 2190} 
+    {0, 863, 1563, -1, 600, 2190}
   }
 };
 
@@ -78,14 +81,24 @@ const int SERVO_Array[A_BEINE][A_GELENKE][6] =
 //////////////////////
 
 //Parameter für die Neutralstellung des Roboters
-//Vektor für Basis-Offset [mm] 
+//Vektor für Basis-Offset [mm]
 //0:x, 1:y, 2:z
-const Vec3d NTR_V_off = {0, 0, 60.0};
+const Vec3f NTR_V_off = {0.0f, 0.0f, 60.0f};
 //Array mit den Eulerwinkeln im Bogenmass
 //0: Phi (x), 1: Theta (y), 2: Psi (z)
-const double NTR_Euler_Ang[3] = {0, 0, 0};
+const float NTR_Euler_Ang[3] = {0.0f, 0.0f, 0.0f};
 //Standweite = Abstand Gelenk Gamma zum TCP [mm]
-const double NTR_dS = 70.0; //70.0
+const float NTR_dS = 70.0f; //70.0
+
+//TCP der Neutralstellung für ein Bein berechnen (am Boden, z = 0)
+//Der Fuß steht auf der Verlängerung von Roboterzentrum -> Gelenk Gamma
+//im Abstand Basisradius + Standweite vom Zentrum
+Vec3f getNtrTCP(int nr_leg)
+{
+  float r = R_BASIS + NTR_dS;
+  float a = LEG_Angle[nr_leg] * (Pi / 180.0f);
+  return Vec3f(r * std::cos(a), r * std::sin(a), 0.0f);
+}
 
 //////////////////////////////
 // Bewegungseinschränkungen //
@@ -94,19 +107,19 @@ const double NTR_dS = 70.0; //70.0
 //Kontrolle der Eulerwinkel und des Offsets
 //Min/Max-Werte für die Bewegung der Roboterbasis (+/- um die Neutralstellung)
 //X-Offset [mm]
-const double J_dX_Offs = 30.0; //30.0
+const float J_dX_Offs = 30.0f; //30.0
 //Y-Offset [mm]
-const double J_dY_Offs = 30.0; //30.0
+const float J_dY_Offs = 30.0f; //30.0
 //Z-Offset [mm]
 //Soll in positive Richtung (nach oben) größer sein als in negative Richtung (Anstoßen der Basis am Boden)
-const double J_dZ_Offs_neg = 20.0; //20.0
-const double J_dZ_Offs_pos = 40.0; //40.0
+const float J_dZ_Offs_neg = 20.0f; //20.0
+const float J_dZ_Offs_pos = 40.0f; //40.0
 //Rotation um die X-Achse (Phi) [Grad]
-const double J_dPhi = 10.0; //10.0
+const float J_dPhi = 10.0f; //10.0
 //Rotation um die Y-Achse (Theta) [Grad]
-const double J_dTheta = 10.0; //10.0
+const float J_dTheta = 10.0f; //10.0
 //Rotation um die Z-Achse (Psi) [Grad]
-const double J_dPsi = 20.0; //20.0
+const float J_dPsi = 20.0f; //20.0
 
 ///////////
 // MOTOR //
@@ -116,29 +129,61 @@ const double J_dPsi = 20.0; //20.0
 //0: wave, 1: quadpod, 2: ripple, 3: tripod
 const int MOT_Gait_Cycles[A_GAIT] = {6, 4, 3, 2};
 //Return Stroke Cycle für jedes Gait für jedes Bein
+//Gibt an, in welchem Abschnitt (Cycle) der Runde das Bein angehoben wird
 //0: wave, 1: quadpod, 2: ripple, 3: tripod
 const int MOT_Ret_Stroke[A_GAIT][A_BEINE]
 {
   //wave gait: Bein 0-5
   {5, 6, 3, 4, 1, 2},
   //quadpod gait
-  {1, 3, 4, 2, 1, 3},    
+  {1, 3, 4, 2, 1, 3},
   //ripple gait
   {1, 2, 3, 3, 2, 1},
   //tripod gait
   {1, 2, 2, 1, 1, 2}
-  //quadpod gait
 };
-//Konstante für die Anzahl an Schritten pro Zyklus (Steps per Cycle)
-const int MOT_Cycle_Steps = 20; //20
 //Konstante für die (mittlere) Schrittlänge [mm]
-const double MOT_dX = 60.0; //60.0
+const float MOT_dX = 60.0f; //60.0
+//Bereich der Schrittlänge [mm]: MOT_dX +/- MOT_dX_Range (30 bis 90 mm)
+const float MOT_dX_Range = 30.0f;
 //Konstante für die Schritthöhe, bzw. die Auslenkung nach oben [mm]
-//gemessen vom z-Wert der Neutralstellung, für jedes Bein gleich
-const double MOT_dZ = 30.0; //30.0
+//gemessen vom Boden, für jedes Bein gleich
+const float MOT_dZ = 30.0f; //30.0
+//Höchste Schritthöhe mit ganz gedrückter R2-Taste [mm]
+//35 mm: In der Simulation in allen Gaits, Richtungen und Körperhöhen erreichbar
+//Darüber erreicht das Bein in der Luft bei großer Schrittweite nicht mehr jede Position
+//(die mittleren Beine kommen zu nah an die Hüfte, bzw. Servos laufen an den Anschlag)
+const float MOT_dZ_max = 35.0f;
 
+//Takt der Bewegungssteuerung: alle 20 ms (50 Hz) wird eine neue Position berechnet und gesendet
+//Die Geschwindigkeit wird nicht mehr über die Wartezeit, sondern über die Schrittdauer gesteuert
+const int MOT_dt_ms = 20;
+const float MOT_dt = MOT_dt_ms / 1000.0f;
+//Dauer der Schwingphase (Bein in der Luft) [s]
+//Entspricht dem bisherigen Verhalten: 20 Einzelschritte mit 20 ms (schnell) bis 50 ms (langsam)
+const float MOT_T_Swing_min = 0.4f;
+const float MOT_T_Swing_max = 1.0f;
+//Form der Flugkurve in waagrechter Richtung
+//0 = gleichmäßige Bewegung (wie bisher), 1 = ganz sanftes Anfahren und Abbremsen (Smoothstep)
+//0.25: Der Fuß setzt weicher auf als bisher, entfernt sich aber beim Abheben noch früh genug von der Hüfte
+//Größere Werte: Beim Seitwärtslaufen mit 90 mm Schrittweite kämen die mittleren Beine in der Luft
+//zu nah an die Hüfte (ab ca. 0.35 Servo am Anschlag, ab ca. 1.0 Position nicht erreichbar)
+const float MOT_Swing_Ease = 0.25f;
+//Rampen: maximale Änderung pro Sekunde
+//Alle Sollwerte des Controllers werden damit "weich" gemacht, es gibt keine Sprünge mehr
+const float MOT_Rate_Stride = 150.0f;                //[mm/s]: 0 -> 60 mm Schrittweite in 0,4 s
+const float MOT_Rate_Turn = 40.0f * (3.14159265f / 180.0f);   //[rad/s]: 0 -> 20 Grad in 0,5 s
+const float MOT_Rate_Speed = 2.0f;                   //[1/s]: langsam -> schnell in 0,5 s
+const float MOT_Rate_Hight = 100.0f;                 //[mm/s]: 30 -> 60 mm in 0,3 s
+const float MOT_Rate_Stance = 3.0f;                  //[1/s²]: z.B. beim Wechsel tripod -> wave
+//Geschwindigkeitsbegrenzung
+//Ein Bein am Boden darf höchstens so weit hinter die Neutralstellung wandern:
+//halbe Schrittlänge + MOT_Reach_Margin
+//Droht ein Bein weiter zu laufen (z.B. beim Losgehen oder beim Gait-Wechsel), wird der Körper langsamer
+const float MOT_Reach_Margin = 8.0f;   //[mm]
+const float MOT_K_Up_Time = 0.5f;      //[s]
+const float MOT_K_Down_Time = 0.15f;   //[s]
 
-
-
-
-
+//Rampen für die Körperhaltung (Neigen, Verschieben, Heben)
+const float POSE_Rate_Lin = 100.0f;                  //[mm/s]
+const float POSE_Rate_Ang = 60.0f * (3.14159265f / 180.0f);   //[rad/s]

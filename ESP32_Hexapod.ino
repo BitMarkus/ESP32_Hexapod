@@ -1,22 +1,10 @@
-//#include "basis.h"
-//#include "leg.h"
-//#include "servo.h"
-//#include <PololuMaestro.h>
-//#include "matrix.h"
-//#include "vector.h"
 #include "const.h"
 #include "functions.h"
 #include "position.h"
-#include "motor.h"
+#include "motion.h"
 #include <PS4Controller.h>
 #include <FastLED.h>
 #include "rgbled.h"
-
-//Anzahl der Beine und der Gelenke pro Bein
-//für die Initialisierung von Arrays
-#define A_BEINE 6
-#define A_GELENKE 3
-#define A_GAIT 4
 
 //Pins für UART Kommunikation mit dem Maestro Servo Treiber
 //U2UXD wird bei allen ESP32 Modellen verwendet (nicht U0UXD oder U1UXD)
@@ -33,7 +21,7 @@
  * U0UXD is used to communicate with the ESP32 for programming and during reset/boot.
  * U1UXD is unused and can be used for your projects. Some boards use this port for SPI Flash access though
  * U2UXD is unused and can be used for your projects.
- * 
+ *
 */
 #define RXD2 12  //Orange: Dummy-Port
 #define TXD2 17  //Gelb: TX2 des ESP32 -> geht zu RX-Port des Maestro
@@ -41,14 +29,21 @@
 //Pin für die Status-LEDs
 #define LED_PIN 13
 
+//MAC-Adresse, die auf dem PS4-Controller gespeichert ist
+//Als char-Array, da PS4.begin() einen veränderbaren String (char*) erwartet
+char PS4_MAC[] = "03:03:03:03:03:03";
+
+//Zeitmessung: Auf 1 setzen, um einmal pro Sekunde die längste Rechenzeit eines Takts auszugeben
+#define DEBUG_TIMING 0
+
 /////////////
 // OBJEKTE //
 /////////////
 
 //Position-Objekt erstellen
 Position pos(Serial2);
-//Motor-Objekt erzeugen
-Motor mot(pos);
+//Bewegungs-Objekt erzeugen (ersetzt das bisherige Motor-Objekt)
+Motion mot;
 //Array von CRGB-Objekten für die RGB-LEDs (der Beine) erstellen
 //Zuordnunng der Objekt-Indices zu den Bein-Indices:
 //led[0] = Bein 1
@@ -58,66 +53,170 @@ Motor mot(pos);
 //led[4] = Bein 5
 //led[5] = Bein 3
 CRGB led[A_BEINE];
+//Zuordnung LED-Index -> Bein-Nummer
+const int LED_Leg[A_BEINE] = {1, 0, 2, 4, 5, 3};
 //RGBLED-Objekt erstellen
 RgbLed rgb;
 
-////////////////////////////
-// Laufrhythmus-Variablen //
-////////////////////////////
+///////////
+// TAKT  //
+///////////
 
-//Variable für die Rhythmus-Zeit
-unsigned long RHY_time = 0;
-//Schritt innerhalb des Zyklus
-int RHY_step = 1; 
-//Aktuelle Zeit
-unsigned long RHY_NOW_Time;
+//Zeitpunkt des letzten Takts [ms]
+unsigned long TICK_time = 0;
+//War der Controller im letzten Takt verbunden? (für die LED-Anzeige)
+bool PS4_was_connected = false;
 
 ////////////////////
 // PS4-Controller //
 ////////////////////
 
-//Bewegungsgeschwindigkeit
-//Zeit in ms gibt an, wie lange ein Einzelschritt dauern soll
-//Kann über den PS4 Controller zwischen min und max variiert werden
-int RHY_delay_min = 20;
-int RHY_delay_max = 50;
-int RHY_delay = RHY_delay_max;
-//Winkel Kappa (in Rad) zur positiven Y-Achse berechnen (= Laufrichtung)
-double J_kappa = 0;
 //Angabe der Joystick Deadzone in %
 //Deadzone bei beiden Joysticks für x- und y-Achse gleich
-double Jr_dz_proz = 10.0;
-double Jl_dz_proz = 10.0;
-//Umrechnen in 8-bit/2 (0-128) Schritte (halbe Joystickachse)
-double J_dz_steps = 128.0;
-//Runden: +0.5
-int Jr_dz = ((J_dz_steps * Jr_dz_proz) / 100.0) + 0.5;
-int Jl_dz = ((J_dz_steps * Jl_dz_proz) / 100.0) + 0.5; 
+const float Jr_dz_proz = 10.0f;
+const float Jl_dz_proz = 10.0f;
+//Umrechnen in 8-bit/2 (0-128) Schritte (halbe Joystickachse), gerundet
+const int Jr_dz = (int)((128.0f * Jr_dz_proz) / 100.0f + 0.5f);
+const int Jl_dz = (int)((128.0f * Jl_dz_proz) / 100.0f + 0.5f);
 //Variable für die Bewegungsmodi des linken Joysticks
 //0: X=Rotation um die x-Achse (Phi), Y= Rotation um die y-Achse (Theta)
-//1: X=Verschiebung um die x-Achse (X-Offset), Y=Verschiebung um die y-Achse (Y-Offset) 
-//2: X=Rotation um die z-Achse (Psi), Y= keine Zuordnung 
-//3: X=Drehung des Roboters während des Laufens und Drehung um die Z-Achse in den Extrempositionen -> Standard
+//1: X=Verschiebung um die x-Achse (X-Offset), Y=Verschiebung um die y-Achse (Y-Offset)
+//2: X=Rotation um die z-Achse (Psi), Y= keine Zuordnung
+//3: X=Drehen (beim Laufen: Kurve, im Stand: auf der Stelle), Y=Schrittweite -> Standard
 int Jl_menue = 3;
-//Variable für das Gate
+//Variable für das Gait
 //0: wave -> Standard, 1: quadpod, 2: ripple, 3: tripod
 int J_gait = 0;
-//Rotationswinkel Lambda für die Drehung des Roboters [Rad]
-//Winkeländerung pro Runde
-double J_lam_min = grad_in_rad(1.0);     //Minimal 1 Grad
-double J_lam_max = grad_in_rad(J_dPsi);  //Maximal die Konstante J_dPsi (z-Rotation)
-double J_lam = J_lam_min;
-//Richtung der Drehung, -1 = CW (mathemat. neg), 1 = CCW (mathemat. pos)
-int J_lam_dir = -1;
-//Schritthöhe der Beine beim Laufen
-double J_step_hight_min = MOT_dZ;
-double J_step_hight_max = MOT_dZ * 2.0;
-double J_step_hight = MOT_dZ;
-//Schrittweite der Beine beim Laufen
-double J_step_width_min = MOT_dX + 30.0;  
-double J_step_width_max = MOT_dX - 30.0; 
-double J_step_width = MOT_dX; //mittlere Standatd-Schrittweite
 
+//Sollwerte für die Körperhaltung (werden über Rampen angefahren)
+float Pose_Ang_tgt[3] = {NTR_Euler_Ang[0], NTR_Euler_Ang[1], NTR_Euler_Ang[2]};
+float Pose_Off_tgt[3] = {NTR_V_off.x, NTR_V_off.y, NTR_V_off.z};
+//Aktuelle Körperhaltung
+float Pose_Ang[3] = {NTR_Euler_Ang[0], NTR_Euler_Ang[1], NTR_Euler_Ang[2]};
+float Pose_Off[3] = {NTR_V_off.x, NTR_V_off.y, NTR_V_off.z};
+
+//Joystick-Achse mit Deadzone auf -1 bis 1 umrechnen
+//Innerhalb der Deadzone: 0, damit Rauschen des Sticks den Roboter nicht bewegt
+float stickAxis(int value, int dz)
+{
+  if(value > dz) {return clampf((value - dz) / (127.0f - dz), 0.0f, 1.0f);}
+  if(value < -dz) {return clampf((value + dz) / (128.0f - dz), -1.0f, 0.0f);}
+  return 0.0f;
+}
+
+//Controller auslesen und Sollwerte für Bewegung und Körperhaltung setzen
+void readController()
+{
+  //Variable für die Bewegungsmodi des linken Joysticks
+  //Viereck: X=Rotation um die x-Achse (Phi), Y= Rotation um die y-Achse (Theta)
+  //Dreieck: X=Verschiebung um die x-Achse (X-Offset), Y=Verschiebung um die y-Achse (Y-Offset)
+  //Kreis: X=Rotation um die z-Achse (Psi), Y=keine Zuordnung
+  //Kreuz: X=Drehen, Y=Veränderung der Schrittweite -> Standard
+  if(PS4.Square())   {Jl_menue = 0;}
+  if(PS4.Triangle()) {Jl_menue = 1;}
+  if(PS4.Circle())   {Jl_menue = 2;}
+  if(PS4.Cross())    {Jl_menue = 3;}
+
+  /// Linker Joystick ///
+
+  float lx = stickAxis(PS4.LStickX(), Jl_dz);
+  float ly = stickAxis(PS4.LStickY(), Jl_dz);
+  //Drehung pro Schritt [rad], positiv = nach links (gegen den Uhrzeigersinn)
+  float turn = 0.0f;
+  //Schrittweite [mm]
+  float step_width = MOT_dX;
+
+  switch(Jl_menue)
+  {
+    case 0:
+      //Joystick links: x-Achse -> Rotation um die x-Achse (Phi)
+      Pose_Ang_tgt[0] = NTR_Euler_Ang[0] + lx * grad_in_rad(J_dPhi);
+      //Joystick links: y-Achse -> Rotation um die y-Achse (Theta)
+      Pose_Ang_tgt[1] = NTR_Euler_Ang[1] + ly * grad_in_rad(J_dTheta);
+    break;
+
+    case 1:
+      //Joystick links: x-Achse -> Verschiebung um die y-Achse (Y-Offset)
+      Pose_Off_tgt[1] = NTR_V_off.y - lx * J_dY_Offs;
+      //Joystick links: y-Achse -> Verschiebung um die x-Achse (X-Offset)
+      Pose_Off_tgt[0] = NTR_V_off.x + ly * J_dX_Offs;
+    break;
+
+    case 2:
+      //Joystick links: x-Achse -> Rotation um die z-Achse (Psi)
+      Pose_Ang_tgt[2] = NTR_Euler_Ang[2] - lx * grad_in_rad(J_dPsi);
+      //Joystick links: y-Achse -> keine Zuordnung
+    break;
+
+    case 3:
+      //Joystick links: x-Achse -> Drehen
+      //Beim Laufen: Kurve, ohne rechten Joystick: Drehen auf der Stelle
+      //Je weiter der Stick ausgelenkt ist, desto stärker die Drehung (bis J_dPsi pro Schritt)
+      //Rechts = im Uhrzeigersinn
+      turn = -lx * grad_in_rad(J_dPsi);
+      //Joystick links: y-Achse -> Veränderung der Schrittweite (30 bis 90 mm)
+      step_width = MOT_dX + ly * MOT_dX_Range;
+    break;
+  }
+
+  /// Rechter Joystick ///
+
+  //Vektor beschreibt die x- und y-Position des analogen Joysticks (-128 bis 127)
+  //Richtung = Laufrichtung, Auslenkung = Schrittgeschwindigkeit
+  float rx = PS4.RStickX();
+  float ry = PS4.RStickY();
+  float L_V_JR = std::sqrt(rx * rx + ry * ry);
+  Vec3f stride;
+  float speed = 0.0f;
+  if(L_V_JR > Jr_dz)
+  {
+    //Laufrichtung: Stick nach vorne = +x (vorne), Stick nach rechts = -y (rechts)
+    stride = Vec3f(ry / L_V_JR, -rx / L_V_JR, 0.0f) * step_width;
+    //Schrittgeschwindigkeit 0 (langsam) bis 1 (schnell)
+    speed = clampf((L_V_JR - Jr_dz) / (127.0f - Jr_dz), 0.0f, 1.0f);
+  }
+
+  /// Analoge Schultertasten ///
+
+  //Linke analoge Schultertaste (0-255): hebt den Körper an
+  Pose_Off_tgt[2] = NTR_V_off.z + (PS4.L2Value() / 255.0f) * J_dZ_Offs_pos;
+  //Rechte analoge Schultertaste (0-255): erhöht die Schritthöhe beim Laufen (MOT_dZ bis MOT_dZ_max: 30 bis 35 mm)
+  float step_hight = MOT_dZ + (PS4.R2Value() / 255.0f) * (MOT_dZ_max - MOT_dZ);
+
+  /// Pfeiltasten ///
+
+  //Gait wählen
+  //Left = 0: wave -> Standard
+  //Down = 1: quadpod
+  //Up = 2: ripple
+  //Right = 3: tripod
+  if(PS4.Left())  {J_gait = 0;}
+  if(PS4.Down())  {J_gait = 1;}
+  if(PS4.Up())    {J_gait = 2;}
+  if(PS4.Right()) {J_gait = 3;}
+
+  //Sollwerte an die Bewegungssteuerung übergeben
+  mot.setCommand(stride, turn, speed, step_hight);
+  mot.setGait(J_gait);
+}
+
+//Ohne Controller: Roboter läuft weich in die Neutralstellung und bleibt stehen
+void neutralCommands()
+{
+  mot.setCommand(Vec3f(), 0.0f, 0.0f, MOT_dZ);
+  for(int i = 0; i < 3; i++)
+  {
+    Pose_Ang_tgt[i] = NTR_Euler_Ang[i];
+    Pose_Off_tgt[i] = NTR_V_off[i];
+  }
+}
+
+//Alle Bein-LEDs auf eine Farbe setzen
+void setAllLeds(const CRGB &color)
+{
+  for(int i = 0; i < A_BEINE; i++) {led[i] = color;}
+  FastLED.show();
+}
 
 ///////////
 // SETUP //
@@ -125,42 +224,35 @@ double J_step_width = MOT_dX; //mittlere Standatd-Schrittweite
 
 void setup()
 {
-  //RGB-LEDs (der Beine) initialisieren
-  FastLED.addLeds<WS2812, LED_PIN, GRB>(led, A_BEINE); 
-  led[0] = CRGB(0, 0, 100);    //Bein 1
-  led[1] = CRGB(0, 0, 100);    //Bein 0
-  led[2] = CRGB(0, 0, 100);    //Bein 2
-  led[3] = CRGB(0, 0, 100);    //Bein 4
-  led[4] = CRGB(0, 0, 100);    //Bein 5  
-  led[5] = CRGB(0, 0, 100);    //Bein 3
-  FastLED.show();
-  
+  //RGB-LEDs (der Beine) initialisieren: blau = nicht verbunden
+  FastLED.addLeds<WS2812, LED_PIN, GRB>(led, A_BEINE);
+  setAllLeds(CRGB(0, 0, 100));
+
   //Serielle Kommunikation mit dem Maestro Servo Controller
   //ACHTUNG! Baudrate muss auch in der Maestro Software eingestellt werden
   Serial2.begin(115200, SERIAL_8N1, RXD2, TXD2);
-  
+
   //Seriellen Monitor für Kommunikation mit dem PC initialisieren
   Serial.begin(115200);
   Serial.println("\n--- Start Serial Monitor ---\n");
-  
-  /*
+
   //Roboter auf Neutral-Position setzen
   pos.setNtrPos();
-  //pos.goToPos();
+  pos.goToPos();
+  /*
   //Ausgabe der Neutral-Position und der Servokonstanten
-  Serial.println(pos.printPos());   
-  Serial.println(pos.printServoConst());  
+  Serial.println(pos.printPos());
+  Serial.println(pos.printServoConst());
   */
-  
+
   //Kommunikation mit dem PS4 Controller starten
   //Übergabe der MAC-Adresse, welche auf dem Controller gespeichert ist
-  PS4.begin("03:03:03:03:03:03");
+  PS4.begin(PS4_MAC);
   Serial.println("Press PS-Button to initialize PS4-Controller...");
   //This method receives as input our callback function
-  PS4.attachOnConnect(onConnect); 
-  
-  //Delay 
-  delay(100);
+  PS4.attachOnConnect(onConnect);
+
+  TICK_time = millis();
 }
 
 //////////
@@ -169,339 +261,81 @@ void setup()
 
 void loop()
 {
-  //Wenn ein PS4-Controller verbunden ist, sind Bewegungen möglich
-  if(PS4.isConnected()) 
-  {
-    ////////////////////
-    // PS4-Controller //
-    ////////////////////
+  //Fester Takt: alle MOT_dt_ms eine neue Position berechnen und senden
+  unsigned long now = millis();
+  if(now - TICK_time < (unsigned long)MOT_dt_ms) {return;}
+  TICK_time += MOT_dt_ms;
+  //Wenn die Berechnung einmal deutlich länger gedauert hat: Takt neu ausrichten statt aufzuholen
+  if(now - TICK_time > 5UL * MOT_dt_ms) {TICK_time = now;}
 
-    //Variable für die Bewegungsmodi des linken Joysticks
-    //Viereck: X=Rotation um die x-Achse (Phi), Y= Rotation um die y-Achse (Theta)
-    //Dreieck: X=Verschiebung um die x-Achse (X-Offset), Y=Verschiebung um die y-Achse (Y-Offset) 
-    //Kreis: X=Rotation um die z-Achse (Psi), Y=keine Zuordnung 
-    //Kreuz: X=Drehung des Roboters während des Laufens und Drehung um die Z-Achse in den Extrempositionen -> Standard, Y=Veränderung der Schrittweite
-    if(PS4.Square())
-    {
-      Jl_menue = 0;
-    }
-    if(PS4.Triangle())
-    {
-      Jl_menue = 1;
-    }
-    if(PS4.Circle())
-    {
-      Jl_menue = 2;
-    }
-    if(PS4.Cross())
-    {
-      Jl_menue = 3;
-    }    
-  
-    /// Linker Joystick ///
-    
-    switch(Jl_menue)
-    {    
-      case 0:  
-        //Joystick links: x-Achse
-        //Linker Anschlag: -128, Rechts: 127
-        //Rotation um die x-Achse (Phi)
-        double euler_ang_phi;
-        if(PS4.LStickX())
-        {
-          euler_ang_phi = mapd(PS4.LStickX(), -128, 127, NTR_Euler_Ang[0] - grad_in_rad(J_dPhi), NTR_Euler_Ang[0] + grad_in_rad(J_dPhi));      
-          pos.setPosEuAng(0, euler_ang_phi);
-        }
-        else
-        {
-          pos.setPosEuAng(0, NTR_Euler_Ang[0]);   
-        }    
-        //Joystick links: y-Achse
-        //Unterer Anschlag: -128, Oben: 127 
-        //Rotation um die y-Achse (Theta) 
-        double euler_ang_theta;
-        if(PS4.LStickY())
-        { 
-          euler_ang_theta = mapd(PS4.LStickY(), -128, 127, NTR_Euler_Ang[1] - grad_in_rad(J_dTheta), NTR_Euler_Ang[1] + grad_in_rad(J_dTheta));  
-          pos.setPosEuAng(1, euler_ang_theta);  
-        }
-        else
-        {
-          pos.setPosEuAng(1, NTR_Euler_Ang[1]);    
-        }
-      break;
-      
-      case 1:  
-        //Joystick links: x-Achse
-        //Linker Anschlag: -128, Rechts: 127
-        //Verschiebung um die y-Achse (Y-Offset)
-        double y_offs;
-        if(PS4.LStickX())
-        {
-          y_offs = mapd(PS4.LStickX(), -128, 127, NTR_V_off[1] + J_dY_Offs, NTR_V_off[1] - J_dY_Offs);      
-          pos.setPosVoff(1, y_offs);
-        }
-        else
-        {
-          pos.setPosVoff(1, NTR_V_off[1]);   
-        }    
-        //Joystick links: y-Achse
-        //Unterer Anschlag: -128, Oben: 127 
-        //Verschiebung um die x-Achse (X-Offset)
-        double x_offs;
-        if(PS4.LStickY())
-        { 
-          x_offs = mapd(PS4.LStickY(), -128, 127, NTR_V_off[0] - J_dX_Offs, NTR_V_off[0] + J_dX_Offs);  
-          pos.setPosVoff(0, x_offs); 
-        }
-        else
-        {
-          pos.setPosVoff(0, NTR_V_off[0]);    
-        }
-      break;
-      
-      case 2:  
-        //Joystick links: x-Achse
-        //Linker Anschlag: -128, Rechts: 127
-        //Rotation um die z-Achse (Psi)
-        double euler_ang_psi;
-        if(PS4.LStickX())
-        {
-          euler_ang_psi = mapd(PS4.LStickX(), -128, 127, NTR_Euler_Ang[2] + grad_in_rad(J_dPsi), NTR_Euler_Ang[2] - grad_in_rad(J_dPsi));      
-          pos.setPosEuAng(2, euler_ang_psi);
-        }
-        else
-        {
-          pos.setPosEuAng(2, NTR_Euler_Ang[2]); 
-        }    
-        //Joystick links: y-Achse
-        //Unterer Anschlag: -128, Oben: 127 
-        //Keine Zuordnung
-      break;   
-     
-      case 3:   
-        //Joystick links: x-Achse
-        //Linker Anschlag: -128, Rechts: 127
-        //Rotationswinkel Lambda pro Runde   
-        if(PS4.LStickX() > Jl_dz)
-        {    
-          J_lam = mapd(PS4.LStickX(), Jl_dz, 127, J_lam_min, J_lam_max);
-          //Rotationsrichtung
-          J_lam_dir = -1;
-        } 
-        else if(PS4.LStickX() < -Jl_dz)
-        {    
-          J_lam = mapd(PS4.LStickX(), -Jl_dz, -128, J_lam_min, J_lam_max);
-          //Rotationsrichtung
-          J_lam_dir = 1;
-        }  
-        else
-        {
-          J_lam = J_lam_min;
-          J_lam_dir = -1;
-        }
-        //Joystick links: y-Achse
-        //Unterer Anschlag: -128, Oben: 127 
-        //Veränderung der Schrittweite
-        if(PS4.LStickY() > Jl_dz)
-        {    
-          J_step_width = mapd(PS4.LStickY(), Jl_dz, 127, MOT_dX, J_step_width_min);
-        } 
-        else if(PS4.LStickY() < -Jl_dz)
-        {    
-          J_step_width = mapd(PS4.LStickY(), -Jl_dz, -128, MOT_dX, J_step_width_max);
-        }          
-        else 
-        {
-          J_step_width = MOT_dX;
-        }
-      break;  
-    }
-    
-    /// Rechter Joystick ///
-    
-    //Vector V_JR beschreibt die x- und y-Position des analogen Joysticks
-    //in einem 2D Koordinatensystem (-128 bis 127)
-    Vec3d V_JR(PS4.RStickX(), PS4.RStickY(), 0);
-    //Betrag des Vektors bestimmen (= Laufgeschwindigkeit)
-    double L_V_JR = V_JR.betrag(); 
-    //Delaytime und damit Laufgeschwindigkeit einstellen
-    RHY_delay = map(L_V_JR, Jr_dz, 127, RHY_delay_max, RHY_delay_min);
-    //Werte kleiner oder größer min/max Werte abfangen: 
-    //hier WICHTIG!, da sonst negative Werte entstehen können
-    if(RHY_delay < RHY_delay_min)
-    {
-      RHY_delay = RHY_delay_min;
-    }
-    if(RHY_delay > RHY_delay_max)
-    {
-      RHY_delay = RHY_delay_max;
-    }   
-    //Winkel und Delay Time nur setzen, wenn L_V_JR > Deadzone Wert
-    if(L_V_JR > Jr_dz)
-    {    
-      //Winkel Kappa (in Rad) zur positiven Y-Achse berechnen (= Laufrichtung)
-      //Vorsicht!!! Geht nur bis 180°
-      J_kappa = acos(V_JR[1] / L_V_JR);
-      if(V_JR[0] < 0)
-      {
-        J_kappa = Pi + (Pi - J_kappa);
-      }
-    }
-    else
-    {
-      //RHY_delay = RHY_delay_max;
-      J_kappa = 0;
-    }
-    
-    /// Analoge Schultertasten ///
-    
-    //linke analoge Schultertaste: 0-255
-    //Verschiebt das z-Offset in die positive Richtung
-    //Beim Drücken beider analoger Schultertasten überschreibt die positive Richtung immer die negative!
-    double z_offs;
-    if(PS4.L2())
-    {
-      z_offs = mapd(PS4.L2Value(), 0, 255, NTR_V_off[2], (NTR_V_off[2] + J_dZ_Offs_pos));
-      pos.setPosVoff(2, z_offs); 
-    }
-    /*
-    //rechte analoge Schultertaste: 0-255
-    //Verschiebt das z-Offset in die negative Richtung
-    else if(PS4.R2())
-    {
-      z_offs = mapd(PS4.R2Value(), 0, 255, NTR_V_off[2], (NTR_V_off[2] - J_dZ_Offs_neg));
-      pos.setPosVoff(2, z_offs); 
-    }
-    */
-    //z-Offset in die Neutralposition bringen
-    else
-    {
-      pos.setPosVoff(2, NTR_V_off[2]);   
-    } 
-    
-    //rechte analoge Schultertaste: 0-255
-    //Erhöht die Schritthöhe beim Laufen
-    if(PS4.R2())
-    {
-      J_step_hight = mapd(PS4.R2Value(), 0, 255, J_step_hight_min, J_step_hight_max);
-    }
-    else
-    {
-      J_step_hight = J_step_hight_min;   
-    }
-    
-    /// Pfeiltasten ///
-  
-    //Variablen für das Durchschalten der Gates
-    //Left = 0: wave -> Standard
-    //Right = 3: tripod
-    //Down = 1: quadpod
-    //Up = 2: ripple    
-    if(PS4.Left())
-    {
-      J_gait = 0;
-    }
-    if(PS4.Right())
-    {
-      J_gait = 3;
-    }
-    if(PS4.Up())
-    {
-      J_gait = 2;
-    }
-    if(PS4.Down())
-    {
-      J_gait = 1;
-    }
-    //Nach einem Gait-Wechsel kann RHY_step groesser sein als die Rundenlaenge des neuen Gaits
-    //(z.B. Wechsel von wave mit 120 Schritten auf tripod mit 40 Schritten)
-    //Dann wieder bei Schritt 1 beginnen, sonst bleibt der Roboter stehen
-    if(RHY_step > mot.getRoundSteps(J_gait))
-    {
-      RHY_step = 1;
-    }
-      
-    ///////////////////////////////////
-    // Bewegung von Basis und Beinen //
-    ///////////////////////////////////
-    
-    RHY_NOW_Time = millis();   
-    if(RHY_NOW_Time - RHY_time > RHY_delay)
-    { 
-      //Drehung auf der Stelle bei maximaler Auslenkung der x-Achse des linken Joysticks
-      //Überschreibt die Translation des Roboters
-      //Nur die Schrittgeschwindigkeit kann dabei vom rechten Joystick kontrolliert werden
-      //Die Schrittweite ist jedoch immer maximal
-      if(Jl_menue == 3 && (PS4.LStickX() == -128 || PS4.LStickX() == 127))
-      {
-        mot.rotateRobot(J_gait, RHY_step, J_lam, J_lam_dir, J_step_hight);
-        mot.setPosTcp();
-      }
-      //Translation und eventuell Rotation des Roboters
-      else if(L_V_JR > Jr_dz)
-      {
-        //Translation des Roboters
-        mot.translRobot(J_gait, RHY_step, J_kappa, J_step_hight, J_step_width);
-        //Rotoation des Roboters
-        if((PS4.LStickX() < -Jl_dz || PS4.LStickX() > Jl_dz) && Jl_menue == 3)
-        {
-          mot.turnRobot(J_gait, RHY_step, J_lam, J_lam_dir);
-        }
-        mot.setPosTcp();
-      }
-      //Wenn die Eingabe des Bewegungs-Joysticks unterhalb der Deadzones liegt, 
-      //dann soll der Roboter die Neutralposition einnehmen
-      else
-      {
-        //TCPs auf die Neutralstellung setzen
-        pos.setNtrPosTcp(); 
-        //Rhythmus-Schritte resetten
-        RHY_step = 1;  
-      } 
-      
-      //Serial.print("Step: "); 
-      //Serial.println(RHY_step); 
-      //Serial.println(pos.printPos()); 
-      //delay(300);   
-      
-      //Position setzen
-      pos.goToPos(); 
-      
-      ///////////////////////////
-      // Status-LEDs der Beine //
-      ///////////////////////////
-      
-      //RGB-Werte für die Bein-LEDs ermitteln
-      //Debug-Modus      
-      for(int i = 0; i < A_BEINE; i++){rgb.setRgbDebug(i, pos.getStatus(i), pos.getStatus(i, 0), pos.getStatus(i, 1), pos.getStatus(i, 2), 5);}
-      //Bewegungs-Modus 
-      //rgb.setRgbMove(50);
-      //RGB-Werte für die Bein-LEDs setzen
-      led[0] = CRGB(rgb.getR(1), rgb.getG(1), rgb.getB(1));        //Bein 1
-      led[1] = CRGB(rgb.getR(0), rgb.getG(0), rgb.getB(0));        //Bein 0
-      led[2] = CRGB(rgb.getR(2), rgb.getG(2), rgb.getB(2));        //Bein 2
-      led[3] = CRGB(rgb.getR(4), rgb.getG(4), rgb.getB(4));        //Bein 4
-      led[4] = CRGB(rgb.getR(5), rgb.getG(5), rgb.getB(5));        //Bein 5
-      led[5] = CRGB(rgb.getR(3), rgb.getG(3), rgb.getB(3));        //Bein 3
-      //LEDs aktivieren
-      FastLED.show();    
+  #if DEBUG_TIMING
+  unsigned long t_start = micros();
+  #endif
 
-      //Zyklus-Zeit updaten
-      RHY_time = RHY_NOW_Time;
-      //Rhythmus-Schritte aktualisieren
-      if(RHY_step >= mot.getRoundSteps(J_gait))
-      {RHY_step = 1;}
-      else
-      {RHY_step++;} 
-    } 
-  } 
-  //Wenn kein PS4-Controller verbunden ist, bleibt der Roboter in der Neutralposition
-  else
+  ////////////////////
+  // PS4-Controller //
+  ////////////////////
+
+  bool connected = PS4.isConnected();
+  if(connected) {readController();}
+  //Wenn kein PS4-Controller verbunden ist, geht der Roboter weich in die Neutralposition
+  else {neutralCommands();}
+
+  ///////////////////////////////////
+  // Bewegung von Basis und Beinen //
+  ///////////////////////////////////
+
+  //Beine: neue Fußpunkte berechnen
+  mot.update(MOT_dt);
+  pos.setPosTcp(mot.getTCP());
+  //Körperhaltung: weich auf die Sollwerte zufahren
+  for(int i = 0; i < 3; i++)
   {
-    //Beine in Neutralposition bringen
-    pos.setNtrPos();
-    pos.goToPos();  
-    delay(200);   
+    Pose_Ang[i] = rampTo(Pose_Ang[i], Pose_Ang_tgt[i], POSE_Rate_Ang * MOT_dt);
+    Pose_Off[i] = rampTo(Pose_Off[i], Pose_Off_tgt[i], POSE_Rate_Lin * MOT_dt);
+    pos.setPosEuAng(i, Pose_Ang[i]);
+    pos.setPosVoff(i, Pose_Off[i]);
   }
+  //Position setzen
+  pos.goToPos();
+
+  ///////////////////////////
+  // Status-LEDs der Beine //
+  ///////////////////////////
+
+  if(connected)
+  {
+    //RGB-Werte für die Bein-LEDs ermitteln
+    //Debug-Modus: grün = OK, gelb = Servo am Anschlag, rot = Position nicht erreichbar
+    for(int i = 0; i < A_BEINE; i++) {rgb.setRgbDebug(i, pos.getStatus(i), pos.getStatus(i, 0), pos.getStatus(i, 1), pos.getStatus(i, 2), 5);}
+    //Bewegungs-Modus
+    //rgb.setRgbMove(50);
+    //RGB-Werte für die Bein-LEDs setzen
+    for(int i = 0; i < A_BEINE; i++)
+    {
+      int b = LED_Leg[i];
+      led[i] = CRGB(rgb.getR(b), rgb.getG(b), rgb.getB(b));
+    }
+    FastLED.show();
+  }
+  //Verbindung verloren: LEDs wieder blau
+  else if(PS4_was_connected)
+  {
+    setAllLeds(CRGB(0, 0, 100));
+  }
+  PS4_was_connected = connected;
+
+  #if DEBUG_TIMING
+  static unsigned long t_max = 0;
+  static unsigned long t_print = 0;
+  unsigned long t_used = micros() - t_start;
+  if(t_used > t_max) {t_max = t_used;}
+  if(now - t_print > 1000)
+  {
+    Serial.print("Rechenzeit pro Takt (max) [us]: ");
+    Serial.println(t_max);
+    t_max = 0;
+    t_print = now;
+  }
+  #endif
 }

@@ -5,57 +5,56 @@
 #include "vector.h"
 #include "matrix.h"
 
-//Anzahl der Beine für die Initialisierung von Arrays
-#define A_BEINE 6
-
 ////////////////////////
 // Klassendeklaration //
 ////////////////////////
 
-//Klasse für die Basis des Roboters
-//Quadrat mit Rotationsachsen von Gelenk Gamma als Eckpunkte
+//Klasse für die Roboterbasis (Körper)
+//Beschreibt die Lage des Körpers (Eulerwinkel + Verschiebung) relativ zum Boden
+//und rechnet Punkte vom Weltsystem (Boden) ins Körpersystem um
+//
+//Weltsystem: Ursprung am Boden unter dem Roboterzentrum der Neutralstellung, x = vorne, y = links, z = oben
+//Körpersystem: Ursprung im Roboterzentrum, Achsen fest mit dem Körper verbunden
+//Im Körpersystem stehen die Hüftachsen (Gelenke Gamma) immer senkrecht,
+//dadurch wird die Beinberechnung einfach und ist auch bei geneigtem Körper exakt
 class Basis
 {
   //MEMBERVARIABEN
 
   private:
-  
-  //Wird innerhalb der Klasse benötigt
-  //Array für die Punkte G der Sechseck-Basis mit Zentrum in (0, 0, 0)
-  Vec3d P0_G[A_BEINE];
-  //Array für die Punkte G der rotierten Basis
-  Vec3d P_G[A_BEINE];
-  //Normalisierter Vektor, der vom Zentrum der Basis nach RECHTS zeigt und mit der Basis rotiert/translatiert wird
-  //Wird als Nullwinkel für die Rotationsachsen Gamma verwendet
-  Vec3d Vn_G0r;
-  //Normalenvektor der Basisebene (Berechnet für P_G[0])
-  //Normalenvektor zeigt in positive z-Richtung (nach oben)
-  Vec3d Vn_B;
+
+  //Punkte P0_G: Gelenke Gamma im Körpersystem (z = 0)
+  Vec3f P0_G[A_BEINE];
+  //Rotationsmatrix Körper -> Welt (aus den Eulerwinkeln)
+  Matr4x4f M_rot;
+  //Transponierte Rotationsmatrix = Rotation Welt -> Körper
+  //Bei Rotationsmatrizen ist die Transponierte gleich der Inversen
+  Matr4x4f M_rot_T;
+  //Verschiebung des Körperzentrums im Weltsystem [mm]
+  Vec3f V_off;
 
   //KONSTRUKTOREN
-  
+
   public:
 
-  //Konstruktor ohne Parameter
-  Basis();  
+  //Konstruktor: Punkte P0_G berechnen
+  Basis();
 
   //KLASSENMETHODEN
 
-  //Methode zum Rotieren der Basis um die Eulerwinkel
+  //Methode zum Rotieren der Basis um die Eulerwinkel und Verschieben um das Offset
   //0: Phi, 1: Theta, 2: Psi im Bogenmass
-  //Zudem wird die rotierte Basis um das x,y,z-Offset verschoben
-  void basisTrans(const double *Euler_Ang, const Vec3d &V_off);
-  
-  //Getter für die rotierten Pukte P_G
-  Vec3d getP_G(int nrleg) const;    
-  //Getter für den Nullwinkel für die Rotationsachsen Gamma
-  Vec3d getVn_G0r() const; 
-  //Getter für den Normalenvektor der Basisebene
-  Vec3d getVn_B() const; 
-  
-  //Methoden zur Ausgabe der Pukte P_G und P0_G
-  String printP0_G() const; 
-  String printP_G() const;  
+  void basisTrans(const float *Euler_Ang, const Vec3f &V_off);
+  //Punkt vom Weltsystem ins Körpersystem umrechnen
+  Vec3f toBody(const Vec3f &P) const;
+  //Getter für die Gelenke Gamma im Körpersystem
+  Vec3f getP0_G(int nrleg) const;
+  //Getter für die Gelenke Gamma im Weltsystem (nach Rotation und Verschiebung)
+  Vec3f getP_G(int nrleg) const;
+
+  //Methoden zur Ausgabe der Pukte P0_G und P_G
+  String printP0_G() const;
+  String printP_G() const;
 };
 
 #endif

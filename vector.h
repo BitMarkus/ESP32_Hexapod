@@ -2,7 +2,7 @@
 #define VECTOR_H
 
 #include <Arduino.h> //Wichtig, da ansonsten keine String-Objekte erzeugt werden können
-#include <math.h>
+#include <cmath>     //std::sqrt usw. mit float-Überladungen
 
 ///////////////////////////////////////
 // Klassendeklaration UND Definition //
@@ -13,7 +13,7 @@
 
 //Klasse für Vektoren, Punke und Normalen im dreidimensionalen Raum
 //Klasse als Template angelegt, um die Vektordaten in Verschiedenen Typen speichern zu können
-//also z.B. int, double, usw.
+//also z.B. int, float, double usw.
 template<typename T>
 class Vec3
 {
@@ -25,15 +25,17 @@ class Vec3
     T x, y, z;
 
     //KONSTRUKTOREN
+    //constexpr: Konstanten wie NTR_V_off werden dadurch schon beim Kompilieren angelegt
+    //Damit ist sichergestellt, dass sie gültig sind, bevor andere globale Objekte (z.B. Position) sie lesen
 
     //Standardkonstruktor: Vektorobjekt ohne Parameter erzeugen
     //x, y und z werden als 0 initialisiert
-    Vec3();
+    constexpr Vec3() : x(T(0)), y(T(0)), z(T(0)) {}
     //Vektorobjekt mit nur einem Parameter erzeugen
     //Übergebener Wert wird dann zu x, y und z
-    Vec3(const T &xx);
+    constexpr explicit Vec3(const T &xx) : x(xx), y(xx), z(xx) {}
     //Vektorobjekt mit übergebenen Parametern erzeugen
-    Vec3(T xx, T yy, T zz);
+    constexpr Vec3(T xx, T yy, T zz) : x(xx), y(yy), z(zz) {}
 
     //KLASSENMETHODEN
 
@@ -70,27 +72,14 @@ class Vec3
     Vec3<T> operator * (const T &r) const;
 };
 
-//KONSTRUKTOREN
-
-//Standardkonstruktor: Vektorobjekt ohne Parameter erzeugen
-//x, y und z werden als 0 initialisiert
-template<typename T>
-Vec3<T>::Vec3() : x(T(0)), y(T(0)), z(T(0)) {}
-//Vektorobjekt mit nur einem Parameter erzeugen
-//Übergebener Wert wird dann zu x, y und z
-template<typename T>
-Vec3<T>::Vec3(const T &xx) : x(xx), y(xx), z(xx) {}
-//Vektorobjekt mit übergebenen Parametern erzeugen
-template<typename T>
-Vec3<T>::Vec3(T xx, T yy, T zz) : x(xx), y(yy), z(zz) {}
-
 //KLASSENMETHODEN
 
 //Betrag des Vektors bzw des Ortsvektors des Punktes berechnen
+//std::sqrt rechnet bei float in einfacher Genauigkeit (schnell auf dem ESP32)
 template<typename T>
 T Vec3<T>::betrag() const
 {
-    return sqrt((x * x) + (y * y) + (z * z));
+    return std::sqrt((x * x) + (y * y) + (z * z));
 }
 //Skalarprodukt mit einem übergebenen Vektor berechnen
 template<typename T>
@@ -123,7 +112,7 @@ Vec3<T> Vec3<T>::normalisieren_neu() const
     //Wenn der Vektorbetrag > 0 ist
     if (betr > 0)
     {
-        T invLen = 1 / betr;
+        T invLen = T(1) / betr;
         return Vec3<T>
         (
             x * invLen,
@@ -146,7 +135,7 @@ Vec3<T>& Vec3<T>::normalisieren()
     T betr = betrag();
     if (betr > 0)
     {
-        T invLen = 1 / betr;
+        T invLen = T(1) / betr;
         x *= invLen;
         y *= invLen;
         z *= invLen;
@@ -165,7 +154,7 @@ String Vec3<T>::printVec3() const
   strg_ausgabe += strg1;
   strg_ausgabe += z;
   strg_ausgabe += ')';
-  
+
   return strg_ausgabe;
 }
 
@@ -216,9 +205,9 @@ Vec3<T> Vec3<T>::operator * (const T &r) const
     );
 }
 
-//Neuen Datentyp definieren mit Klasse Vec3 als double
-typedef Vec3<double> Vec3d;
-//Neuen Datentyp definieren mit Klasse Vec3 als int
-//typedef Vec3<int> Vec3i;
+//Neuen Datentyp definieren mit Klasse Vec3 als float
+//float statt double: Der ESP32 hat eine Gleitkommaeinheit nur für float (32 Bit),
+//double wird in Software berechnet und ist um ein Vielfaches langsamer
+typedef Vec3<float> Vec3f;
 
 #endif

@@ -6,8 +6,7 @@
 //#include <FastLED.h>
 
 //Anzahl der Beine für die Initialisierung von Arrays
-#define A_BEINE 6
-#define A_GELENKE 3
+#include "const.h"
 
 ////////////////////////
 // Klassendeklaration //

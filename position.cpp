@@ -36,13 +36,11 @@ Position::Position(HardwareSerial &serPort) : maestro(serPort)
   G_TCP = NTR_dS;
   //Abstand (Radius in xy-Ebene) von der Roboterbasis Z = Zero zum TCP
   Z_TCP = R_BASIS + G_TCP;
-  //Die TCPs der Neutralstellung berechnen
-  TCP_ntr[0] = { (Z_TCP * sin(2*Pi*(1.0/6.0))),  (Z_TCP * cos(2*Pi*(1.0/6.0))), 0 };   //Bein 0: i = 1
-  TCP_ntr[1] = { (Z_TCP * sin(2*Pi*(2.0/6.0))),  (Z_TCP * cos(2*Pi*(2.0/6.0))), 0 };   //Bein 1: i = 2
-  TCP_ntr[2] = { 0,                               Z_TCP,                        0 };   //Bein 2: (i = 6)
-  TCP_ntr[3] = { 0,                              -Z_TCP,                        0 };   //Bein 3: (i = 3)
-  TCP_ntr[4] = { (Z_TCP * sin(2*Pi*(5.0/6.0))),  (Z_TCP * cos(2*Pi*(5.0/6.0))), 0 };   //Bein 4: i = 5 
-  TCP_ntr[5] = { (Z_TCP * sin(2*Pi*(4.0/6.0))),  (Z_TCP * cos(2*Pi*(4.0/6.0))), 0 };   //Bein 5: i = 4
+  //Die TCPs der Neutralstellung berechnen (gemeinsame Funktion in const.cpp)
+  for(int i = 0; i < A_BEINE; i++)
+  {
+    TCP_ntr[i] = getNtrTCP(i);
+  }
   //Die TCPs auf die Neutralstellung setzen
   TCP[0] = TCP_ntr[0];
   TCP[1] = TCP_ntr[1];
@@ -98,7 +96,7 @@ void Position::setNtrPosTcp()
 }
 
 //Methode setzt alle Positionsvariablen auf die übergebene Position
-void Position::setPos(const double *euang, const Vec3d& voff, const Vec3d *tcp)
+void Position::setPos(const float *euang, const Vec3f& voff, const Vec3f *tcp)
 {
   //Eulerwinkel der Basis
   Euler_Ang[0] = euang[0];
@@ -117,7 +115,7 @@ void Position::setPos(const double *euang, const Vec3d& voff, const Vec3d *tcp)
 
 //Methode setzen die TCPs auf die übergebene Position -> überladene Funktion
 //Bei Übergabe der Referenz auf ein Array von Vektor-Objekten werden die Punkte aller Beine gesetzt
-void Position::setPosTcp(const Vec3d *tcp)
+void Position::setPosTcp(const Vec3f *tcp)
 {
   TCP[0] = tcp[0];
   TCP[1] = tcp[1];
@@ -127,25 +125,25 @@ void Position::setPosTcp(const Vec3d *tcp)
   TCP[5] = tcp[5];
 }
 //Bei Übergabe eines einzelnen Vektor-Objekts wird nur der Punkt für das entsprechende Bein gesetzt
-void Position::setPosTcp(int index, const Vec3d tcp)
+void Position::setPosTcp(int index, const Vec3f tcp)
 {
   TCP[index] = tcp;
 }
 
 //Methode setzt das Basis Offset auf die übergebene Position -> überladene Funktion
 //Bei Übergabe der Referenz auf ein Vektor-Objekts wird der ganze Vektor gesetzt
-void Position::setPosVoff(const Vec3d& voff)
+void Position::setPosVoff(const Vec3f& voff)
 {
   //Vektor für Basis-Offset
   V_off = {voff[0], voff[1], voff[2]};
 }
 //Bei Angabe einer Zahl können die x, y und z Koordinaten des Vektors gesetzt werden
-void Position::setPosVoff(int index, double value)
+void Position::setPosVoff(int index, float value)
 {
   V_off[index] = value;
 }
 //Methode setzt die Euler-Winkel auf die übergebene Position
-void Position::setPosEuAng(int index, double value)
+void Position::setPosEuAng(int index, float value)
 {
   Euler_Ang[index] = value;
 }
@@ -153,13 +151,16 @@ void Position::setPosEuAng(int index, double value)
 //Methode berechnet die Beinwinkel (in Rad) und die Pulslängen für die Position
 void Position::calcPos()
 {
-  //Basis translatieren
+  //Basis rotieren und translatieren
   bas.basisTrans(Euler_Ang, V_off);
   //Beinwinkel berechnen
   for(int i = 0; i < A_BEINE; i++)
   { 
+    //TCP vom Weltsystem (Boden) ins Körpersystem umrechnen
+    //Dort steht die Hüftachse immer senkrecht: Die Berechnung ist auch bei geneigtem Körper exakt
+    Vec3f TCP_b = bas.toBody(TCP[i]);
     //Beinwinkel (in Rad) berechnen
-    leg[i].calcLegAng(TCP[i], bas.getP_G(i), bas.getVn_G0r(), bas.getVn_B());
+    leg[i].calcLegAng(TCP_b, bas.getP0_G(i));
     //Status des Beins speichern (für Bein-LEDs)
     Status_leg[i] = leg[i].getLegStat();
     //Beinwinkel und Pulslängen in den Klassenvariablen Ang und Puls speichern
@@ -191,12 +192,12 @@ void Position::goToPos()
 
 //Getter für die TCPs der Neutralstellung -> überladene Funktion
 //Bei Angabe eines Parameters, Rückgabe des gesamten Vektors für ein Bein
-Vec3d Position::getTCPntr(int index1) const
+Vec3f Position::getTCPntr(int index1) const
 {
   return this->TCP_ntr[index1];
 }
 //Bei Angabe von zwei Parametern, Rückgabe der x, y und z Koordinaten eines Vektors
-double Position::getTCPntr(int index1, int index2) const
+float Position::getTCPntr(int index1, int index2) const
 {
   return this->TCP_ntr[index1][index2];
 }
