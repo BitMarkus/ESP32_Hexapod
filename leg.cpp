@@ -4,22 +4,12 @@
 // Klassendefinition //
 ///////////////////////
 
-//MEMBERVARIABEN
-
-//Ausgabe der Kasse
-//Beinwinkel werden im Bogenmass in einem Array gespeichert
-//Gamma: Hüftwinkel für Horizontalrotation des Beins
-//Alpha: Winkel zwischen Coxa und Femur
-//Beta: Winkel zwischen Femur und Tibia
-//0:Gamma, 1:Alpha, 2:Beta
-double Leg_Ang[A_GELENKE] = {0,0,0};
-
 //KONSTRUKTOREN
 
 //Konstruktor ohne Parameter: mit 0 initialisieren
-Leg::Leg() {Nr_Leg = 0;}
+Leg::Leg() : Nr_Leg(0), Leg_Ang{0, 0, 0}, Leg_Status(false) {}
 //Beinnummer mit dem Konstruktor initialisieren
-Leg::Leg(const int nr) : Nr_Leg(nr) {} 
+Leg::Leg(const int nr) : Nr_Leg(nr), Leg_Ang{0, 0, 0}, Leg_Status(false) {}
 
 //KLASSENMETHODEN
 
@@ -30,6 +20,13 @@ Leg::Leg(const int nr) : Nr_Leg(nr) {}
 //Vn_B: Normalenvektor der Basisebene
 void Leg::calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const Vec3d Vn_B)
 {
+  //Neue Winkel werden zuerst in einem lokalen Array berechnet
+  //Erst wenn alle drei Winkel gültig sind, werden sie übernommen
+  //Bei einem Fehler behält das Bein seine letzte gültige Stellung (keine Mischung aus alt und neu)
+  //0:Gamma, 1:Alpha, 2:Beta
+  double New_Ang[A_GELENKE] = {0, 0, 0};
+  bool valid = false;
+
   //////////////////////////
   // Berechnung von Gamma //
   //////////////////////////
@@ -42,8 +39,7 @@ void Leg::calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const
   {
     //Berechnung nicht moeglich: TCP zu nah am Gelenk Gamma!
     //Keine Änderung von Alpha, Beta und Gamma
-    //Bein-Status auf false setzen
-    Leg_Status = false;
+    valid = false;
   }
   else
   {
@@ -73,14 +69,14 @@ void Leg::calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const
     //Vorsicht! Gamma wird immer als positiver Winkel berechnet
     //d.h. das Vorzeichen muss noch bestimmt werden
     //Gamma = acos(Vn_G_TCPxy.skalarprod(Vn_G0xy));
-    Leg_Ang[0] = acos(Vn_G_TCPxy.skalarprod(Vn_G0xy));
+    New_Ang[0] = safeAcos(Vn_G_TCPxy.skalarprod(Vn_G0xy));
 
     //Vorzeichen von Gamma bestimmen
     //Wenn das Bein hinter die Nulllage geht, muss der Winkel negativ sein
     //Funktioniert so nur mit -45° <= Gamma <= 45°
     if(Vn_G_TCPxy[0] < Vn_G0xy[0])
     {
-      Leg_Ang[0] *= -1;
+      New_Ang[0] *= -1;
     }
 
     /////////////////////////
@@ -112,8 +108,7 @@ void Leg::calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const
     {            
         //Berechnung nicht moeglich: TCP nicht erreichbar!
         //Keine Änderung von Alpha, Beta und Gamma
-        //Bein-Status auf false setzen
-        Leg_Status = false;
+        valid = false;
     }
     else
     {
@@ -123,7 +118,7 @@ void Leg::calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const
       //Delta ist der Winkel zwischen V_TCP_A und V_TCP_B
       //Kosinussatz für Dreieck mit drei bekannten Seitenlängen
       //Delta soll immer positiv sein, damit das Bein nicht nach unten "durchschlägt"
-      double Delta = acos( (pow(L_FEM, 2) - pow(L_TIB, 2) - pow(L_TCP_A, 2)) / (-2 * L_TIB * L_TCP_A) );
+      double Delta = safeAcos( (pow(L_FEM, 2) - pow(L_TIB, 2) - pow(L_TCP_A, 2)) / (-2 * L_TIB * L_TCP_A) );
 
       //Hilfswinkel Epsilon berechnen
       //Epsilon ist der Winkel zwischen V_TCP_A und einem Vektor der parallel zur y-Achse verläuft
@@ -142,7 +137,7 @@ void Leg::calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const
       {
         E2 = {0, -1, 0};
       }
-      Epsilon = acos(E1.skalarprod(E2) / E1.betrag());
+      Epsilon = safeAcos(E1.skalarprod(E2) / E1.betrag());
       //Vorzeichen von Epsilon berechnen
       if(Vn_TCP_A[0] > 0)
       {
@@ -203,7 +198,7 @@ void Leg::calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const
       /////////////////////////
 
       //Kosinussatz für Dreieck mit drei bekannten Seitenlängen
-      Leg_Ang[2] = acos( (pow(L_TCP_A, 2) - pow(L_TIB, 2) - pow(L_FEM, 2)) / (-2 * L_TIB * L_FEM) );
+      New_Ang[2] = safeAcos( (pow(L_TCP_A, 2) - pow(L_TIB, 2) - pow(L_FEM, 2)) / (-2 * L_TIB * L_FEM) );
 
       //////////////////////////
       // Berechnung von Alpha //
@@ -217,30 +212,43 @@ void Leg::calcLegAng(const Vec3d TCP, const Vec3d P_G, const Vec3d Vn_G0r, const
 
       //Winkel berechnen
       //Alpha = acos(Vn_G_A.skalarprod(Vn_A_B));
-      Leg_Ang[1] = acos(Vn_G_A.skalarprod(Vn_A_B));
+      New_Ang[1] = safeAcos(Vn_G_A.skalarprod(Vn_A_B));
 
       //Vorzeichen von Alpha bestimmen
       if(Vn_G_A[2] > Vn_A_B[2])
       {
-        Leg_Ang[1] *= -1;
+        New_Ang[1] *= -1;
       }
-      
-      //Bein-Status auf true setzen
-      Leg_Status = true;  
+
+      //Berechnung erfolgreich
+      valid = true;
     }
   }
-  
-  //Wenn die Servowinkel keine Zahl sind oder unendliche Zahlen (Kalkulation falsch)
-  //Dann sollen die Winkel auf den Nullwinkel gesetzt werden
-  for(int i = 0; i < 3; i++)
+
+  //Wenn die Servowinkel keine Zahl sind oder unendliche Zahlen (Kalkulation falsch),
+  //ist die Berechnung ungültig
+  if(valid)
   {
-    if(isnan(Leg_Ang[i]) || isinf(Leg_Ang[i])) 
+    for(int i = 0; i < A_GELENKE; i++)
     {
-      Leg_Ang[i] = 0;
-      //Bein-Status auf false setzen
-      Leg_Status = false;              
-    }   
-  } 
+      if(isnan(New_Ang[i]) || isinf(New_Ang[i]))
+      {
+        valid = false;
+      }
+    }
+  }
+
+  //Nur gültige Winkel übernehmen
+  //Sonst bleiben die letzten gültigen Winkel erhalten (vorher: Sprung auf 0 Grad)
+  if(valid)
+  {
+    for(int i = 0; i < A_GELENKE; i++)
+    {
+      Leg_Ang[i] = New_Ang[i];
+    }
+  }
+  //Bein-Status setzen (für Bein-LEDs)
+  Leg_Status = valid;
 }
 
 //Getter für die Beinwinkel

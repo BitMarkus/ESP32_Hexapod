@@ -33,4 +33,13 @@ double mapd(double val, double in_min, double in_max, double out_min, double out
 {
   return (val - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
 }
+//acos() mit Begrenzung des Arguments auf [-1, 1]
+//Rundungsfehler (z.B. 1.0000001) wuerden sonst NaN ergeben
+//NaN wird bewusst durchgereicht, damit der Aufrufer den Fehler erkennt
+double safeAcos(double x)
+{
+  if(x > 1.0) {x = 1.0;}
+  else if(x < -1.0) {x = -1.0;}
+  return acos(x);
+}
 

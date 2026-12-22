@@ -413,7 +413,14 @@ void loop()
     if(PS4.Down())
     {
       J_gait = 1;
-    }  
+    }
+    //Nach einem Gait-Wechsel kann RHY_step groesser sein als die Rundenlaenge des neuen Gaits
+    //(z.B. Wechsel von wave mit 120 Schritten auf tripod mit 40 Schritten)
+    //Dann wieder bei Schritt 1 beginnen, sonst bleibt der Roboter stehen
+    if(RHY_step > mot.getRoundSteps(J_gait))
+    {
+      RHY_step = 1;
+    }
       
     ///////////////////////////////////
     // Bewegung von Basis und Beinen //
@@ -483,7 +490,7 @@ void loop()
       //Zyklus-Zeit updaten
       RHY_time = RHY_NOW_Time;
       //Rhythmus-Schritte aktualisieren
-      if(RHY_step == mot.getRoundSteps(J_gait))
+      if(RHY_step >= mot.getRoundSteps(J_gait))
       {RHY_step = 1;}
       else
       {RHY_step++;} 

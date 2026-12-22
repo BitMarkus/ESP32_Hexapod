@@ -13,6 +13,9 @@ void onConnect();
 //map() Funktion für double Values
 //Normale map() Funktion gibt nur long Values zurück
 double mapd(double val, double in_min, double in_max, double out_min, double out_max);
+//acos() mit Begrenzung des Arguments auf [-1, 1]
+//Rundungsfehler (z.B. 1.0000001) wuerden sonst NaN ergeben
+double safeAcos(double x);
 
 
 #endif

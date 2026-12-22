@@ -121,7 +121,9 @@ void Motor::translRobot(const int g, const int step_in_round, const double kappa
       //Berechnen, wieviele Schritte man innerhalb des Return Strokes ist
       int step_in_ret = step_in_round - ret_first_step[g][b];      
       //TCP_X Berechnen
-      TCP_X = x_min + (step_in_ret * dx_ret); 
+      //(step_in_ret + 1): Im letzten Schritt des Return Strokes (z = 0, Fuß setzt auf)
+      //muss der Fuß genau bei x_max stehen, sonst wird er am Boden nachgeschoben und rutscht
+      TCP_X = x_min + ((step_in_ret + 1) * dx_ret);
       //TCP_Y (Neutralstellung)
       TCP_Y = TCP_ntr[b][1];
       //TCP_Z im Return Stroke berechnen -> Methode
@@ -145,7 +147,9 @@ void Motor::translRobot(const int g, const int step_in_round, const double kappa
         step_in_pow = 0;
       }
       //TCP_X Berechnen
-      TCP_X = x_max - (step_in_pow * dx_pow);
+      //(step_in_pow + 1): Der Power Stroke beginnt direkt nach dem Aufsetzen bei x_max
+      //und endet genau bei x_min, bevor das Bein im Return Stroke wieder angehoben wird
+      TCP_X = x_max - ((step_in_pow + 1) * dx_pow);
       //TCP_Y (Neutralstellung)
       TCP_Y = TCP_ntr[b][1];
       //TCP_Z (Neutralstellung)
@@ -212,11 +216,11 @@ void Motor::rotateRobot(const int g, const int step_in_round, const double dL, c
       //Den Winkel Lambda [Rad] berechnen -> von der Drehrichtung abhängig
       if(dir == 1)
       {
-        lambda = L_min + (step_in_ret * dl_ret);
+        lambda = L_min + ((step_in_ret + 1) * dl_ret);
       }
       else
       {
-        lambda = L_max - (step_in_ret * dl_ret);
+        lambda = L_max - ((step_in_ret + 1) * dl_ret);
       }
 
       //TCP_Z im Return Stroke berechnen -> Methode
@@ -243,11 +247,11 @@ void Motor::rotateRobot(const int g, const int step_in_round, const double dL, c
       //Den Winkel Lambda [Rad] berechnen -> von der Drehrichtung abhängig
       if(dir == 1)
       {
-        lambda = L_max - (step_in_pow * dl_pow);
+        lambda = L_max - ((step_in_pow + 1) * dl_pow);
       }
       else
       {
-        lambda = L_min + (step_in_pow * dl_pow);
+        lambda = L_min + ((step_in_pow + 1) * dl_pow);
       }
 
       //TCP_Z (Neutralstellung)
@@ -276,18 +280,18 @@ void Motor::turnRobot(const int g, const int step_in_round, const double dL, con
   for(int b = 0; b < A_BEINE; b++)
   {
     //Abstand des aktuellen TCPs des Beins zum Basiszentrum berechnen
-    //Vektor vom Zentrum der Basis zum TCP
-    Vec3d V_0_TCP(TCP[b][0], TCP[b][1], TCP[b][2]);
-    //Betrag des Vektors bestimmen
-    double L_0_TCP = V_0_TCP.betrag(); 
-    
+    //Nur in der XY-Ebene: Die Drehung erfolgt um die Z-Achse,
+    //die Z-Koordinate (Schritthöhe) darf den Radius nicht verändern
+    double L_0_TCP = sqrt(TCP[b][0] * TCP[b][0] + TCP[b][1] * TCP[b][1]);
+
     //Beinwinkel Lambda für die aktuellen TCPs berechnen
-    Lambda[b] = acos(V_0_TCP[0] / L_0_TCP);
-    //Vorsicht!!! Geht nur bis 180°
-    if(V_0_TCP[1] < 0)
+    //atan2 liefert den Winkel im vollen Kreis (-180° bis 180°) ohne Fallunterscheidung
+    Lambda[b] = atan2(TCP[b][1], TCP[b][0]);
+    //Auf 0° bis 360° bringen (wie bisher)
+    if(Lambda[b] < 0)
     {
-      Lambda[b] = Pi + (Pi - Lambda[b]);
-    }    
+      Lambda[b] += 2 * Pi;
+    }
     
     //Die maximale und minimale Auslenkung für den Winkel Lambda [Rad] für jedes Bein
     //Ist für jedes Gait gleich
@@ -310,11 +314,11 @@ void Motor::turnRobot(const int g, const int step_in_round, const double dL, con
       //Den Winkel Lambda_new [Rad] berechnen -> von der Drehrichtung abhängig
       if(dir == 1)
       {
-        Lambda_new = L_min + (step_in_ret * dl_ret);
+        Lambda_new = L_min + ((step_in_ret + 1) * dl_ret);
       }
       else
       {
-        Lambda_new = L_max - (step_in_ret * dl_ret);
+        Lambda_new = L_max - ((step_in_ret + 1) * dl_ret);
       }    
     } 
     //Wenn man sich im Power Stroke befindet
@@ -338,11 +342,11 @@ void Motor::turnRobot(const int g, const int step_in_round, const double dL, con
       //Den Winkel Lambda [Rad] berechnen -> von der Drehrichtung abhängig
       if(dir == 1)
       {
-        Lambda_new = L_max - (step_in_pow * dl_pow);
+        Lambda_new = L_max - ((step_in_pow + 1) * dl_pow);
       }
       else
       {
-        Lambda_new = L_min + (step_in_pow * dl_pow);
+        Lambda_new = L_min + ((step_in_pow + 1) * dl_pow);
       }  
     }
     
