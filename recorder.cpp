@@ -28,7 +28,7 @@ bool Recorder::begin()
   if(!Fs_Ok) {Serial.println("Flugschreiber: Flash-Speicher nicht verfügbar");}
   else if(SPIFFS.exists(REC_FILE))
   {
-    Serial.println("Flugschreiber: gespeicherte Aufzeichnung vorhanden (d = ausgeben, x = löschen)");
+    Serial.println("Flugschreiber: gespeicherte Aufzeichnung vorhanden (z = ausgeben, y = löschen)");
   }
   return Fs_Ok;
 }
@@ -76,26 +76,26 @@ bool Recorder::save(unsigned long err_total, unsigned long rej_total)
   return true;
 }
 
-void Recorder::dump()
+void Recorder::dump(Print &out)
 {
   if(!Fs_Ok || !SPIFFS.exists(REC_FILE))
   {
-    Serial.println("Flugschreiber: keine Aufzeichnung gespeichert");
+    out.println("Flugschreiber: keine Aufzeichnung gespeichert");
     return;
   }
   File f = SPIFFS.open(REC_FILE, FILE_READ);
   uint32_t header[4];
   if(!f || f.read((uint8_t*)header, sizeof(header)) != sizeof(header) || header[0] != REC_MAGIC)
   {
-    Serial.println("Flugschreiber: Datei beschädigt oder von einer älteren Version");
+    out.println("Flugschreiber: Datei beschädigt oder von einer älteren Version");
     if(f) {f.close();}
     return;
   }
   int n = (int)header[1];
-  Serial.printf("\n--- Flugschreiber: %d Messungen (25 pro Sekunde), Sensor: %lu Lesefehler, %lu verworfen ---\n",
+  out.printf("\n--- Flugschreiber: %d Messungen (25 pro Sekunde), Sensor: %lu Lesefehler, %lu verworfen ---\n",
                 n, (unsigned long)header[2], (unsigned long)header[3]);
-  Serial.println("Zeit [s] | Roll  Nick [Grad] | nur Beschl.: Roll Nick | Ausgleich Phi Theta [Grad] | |a| [g] | Gyro x y [Grad/s] | Flags");
-  Serial.println("Flags: A = Gleichgewichtssinn an, S = steht, K = kalibriert, R = regelt nach, U = Sensor ungültig, F = Messung fehlgeschlagen/verworfen");
+  out.println("Zeit [s] | Roll  Nick [Grad] | nur Beschl.: Roll Nick | Ausgleich Phi Theta [Grad] | |a| [g] | Gyro x y [Grad/s] | Flags");
+  out.println("Flags: A = Gleichgewichtssinn an, S = steht, K = kalibriert, R = regelt nach, U = Sensor ungültig, F = Messung fehlgeschlagen/verworfen");
   RecSample s;
   uint32_t t_last = 0;
   //Zeit relativ zur letzten Messung ausgeben: dafür zuerst die letzte Zeit bestimmen
@@ -120,20 +120,20 @@ void Recorder::dump()
     if(s.flags & REC_INVALID) {flags[k++] = 'U';}
     if(s.flags & REC_FAILED) {flags[k++] = 'F';}
     flags[k] = '\0';
-    Serial.printf("%6.2f | %6.2f %6.2f | %6.2f %6.2f | %6.2f %6.2f | %4.2f | %6.1f %6.1f | %s\n",
+    out.printf("%6.2f | %6.2f %6.2f | %6.2f %6.2f | %6.2f %6.2f | %4.2f | %6.1f %6.1f | %s\n",
                   t, s.roll / 100.0f, s.nick / 100.0f, s.acc_roll / 100.0f, s.acc_nick / 100.0f,
                   s.lev_phi / 100.0f, s.lev_theta / 100.0f,
                   s.acc_mg / 1000.0f, s.gyro_x / 10.0f, s.gyro_y / 10.0f, flags);
   }
   f.close();
-  Serial.println("--- Ende Flugschreiber ---\n");
+  out.println("--- Ende Flugschreiber ---\n");
 }
 
-void Recorder::remove()
+void Recorder::remove(Print &out)
 {
   if(Fs_Ok && SPIFFS.exists(REC_FILE))
   {
     SPIFFS.remove(REC_FILE);
-    Serial.println("Flugschreiber: Aufzeichnung gelöscht");
+    out.println("Flugschreiber: Aufzeichnung gelöscht");
   }
 }

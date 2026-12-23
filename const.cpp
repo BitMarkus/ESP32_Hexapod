@@ -190,8 +190,10 @@ const float POSE_Rate_Ang = 60.0f * (3.14159265f / 180.0f);   //[rad/s]
 /////////////////////////////////
 
 //Pins des Lagesensors GY-521 (MPU6050), wie am Roboter verkabelt
+//SCL lag früher auf Pin 21. Der schaltet beim Heltec V2 aber auch die Stromversorgung Vext
+//(und damit möglicherweise das OLED-Display), deshalb jetzt Pin 23.
 const int IMU_SDA = 22;
-const int IMU_SCL = 21;
+const int IMU_SCL = 23;
 //Einbaulage: Der Sensor ist über Kopf montiert (Chip zeigt nach unten), umgedreht um seine Y-Achse
 //-> y bleibt, x und z drehen das Vorzeichen um (am Roboter mit ESP32_Gyro_Test geprüft)
 const int IMU_Mount[3][3] =

@@ -7,6 +7,8 @@
 #include "rgbled.h"
 #include "imu.h"
 #include "recorder.h"
+#include "remote.h"
+#include "display.h"
 
 //Pins für UART Kommunikation mit dem Maestro Servo Treiber
 //U2UXD wird bei allen ESP32 Modellen verwendet (nicht U0UXD oder U1UXD)
@@ -65,6 +67,10 @@ RgbLed rgb;
 Imu imu;
 //Flugschreiber: letzte 20 s von Lagesensor und Gleichgewichtssinn (Taste Share speichert)
 Recorder rec;
+//Fernsteuerung über WLAN, zugleich Ausgabe für Meldungen (USB und Netzwerk-Monitor)
+Remote remote;
+//Statusanzeige auf dem eingebauten OLED-Display
+Display disp;
 
 ///////////
 // TAKT  //
@@ -125,6 +131,37 @@ bool Share_prev = false;
 //Vibration des Controllers als Bestätigung: Zeitpunkt zum Abschalten [ms] (0 = aus)
 unsigned long Rumble_Off = 0;
 
+///////////////
+// WLAN-MODUS //
+///////////////
+
+//WLAN-Modus: Steuerung über den (Netzwerk-)Monitor, vom Controller gilt nur noch die Taste Options
+//Options schaltet zwischen Controller- und WLAN-Modus um
+bool WLAN_Mode = false;
+//Zustand der Taste Options im letzten Takt
+bool Options_prev = false;
+//Fahrbefehl aus der Tastatur: Laufrichtung (Einheitsvektor) und Drehung (-1 bis 1)
+Vec3f Rem_dir;
+float Rem_turn = 0.0f;
+//Zeitpunkt der letzten Fahrtaste [ms]: Kommt länger keine Taste mehr, bleibt der Roboter stehen.
+//Gedrückt gehaltene Tasten werden von der Tastaturwiederholung laufend neu gesendet. Windows wartet
+//vor der ersten Wiederholung ca. 0,5 s, deshalb muss die Wartezeit etwas länger sein.
+unsigned long Rem_last = 0;
+const unsigned long REM_Timeout_ms = 700;
+//Geschwindigkeit beim Fahren mit der Tastatur (0 bis 1) und Drehung pro Schritt (Anteil von J_dPsi)
+const float REM_Speed = 0.5f;
+const float REM_Turn = 0.5f;
+//Körperhöhe aus der Tastatur [mm] (relativ zur Neutralstellung), Schritt pro Tastendruck
+float Rem_dz = 0.0f;
+const float REM_dZ_Step = 5.0f;
+//Farbe im WLAN-Modus (Leuchtbalken und Bein-LEDs): violett
+const uint8_t WLAN_Color[3] = {140, 0, 255};
+//Anzeige der Bein-LEDs im letzten Takt: 0 = blau (kein Controller), 1 = Status, 3/4 = WLAN sucht (blinkt)
+int Led_state = 0;
+//Nach dem Zurückschalten in den Controller-Modus: Bein-LEDs blinken bis zu diesem Zeitpunkt violett [ms] (0 = aus)
+unsigned long Led_blink_until = 0;
+const unsigned long LED_Blink_Back_ms = 1500;
+
 //Joystick-Achse mit Deadzone auf -1 bis 1 umrechnen
 //Innerhalb der Deadzone: 0, damit Rauschen des Sticks den Roboter nicht bewegt
 float stickAxis(int value, int dz)
@@ -134,13 +171,25 @@ float stickAxis(int value, int dz)
   return 0.0f;
 }
 
+//Leuchtbalken des Controllers setzen
+//WLAN-Modus: violett. Sonst Gleichgewichtssinn: blau = aus, gelb = kalibriert, grün = an
+void setLightbar()
+{
+  if(!PS4.isConnected()) {return;}
+  if(WLAN_Mode) {PS4.setLed(WLAN_Color[0], WLAN_Color[1], WLAN_Color[2]);}
+  else if(!LEV_On) {PS4.setLed(0, 0, 255);}
+  else if(Lev_Cal_Wait) {PS4.setLed(255, 160, 0);}
+  else {PS4.setLed(0, 255, 0);}
+  PS4.sendToController();
+}
+
 //Gleichgewichtssinn ein- oder ausschalten
 //Leuchtbalken des Controllers: grün = an, blau = aus
 void setLeveling(bool on)
 {
   if(on && !imu.isValid())
   {
-    Serial.println("Gleichgewichtssinn: Lagesensor nicht verfügbar");
+    remote.println("Gleichgewichtssinn: Lagesensor nicht verfügbar");
     on = false;
   }
   if(on == LEV_On) {return;}
@@ -153,16 +202,10 @@ void setLeveling(bool on)
     //Während der Kalibrierung bleibt der Körper ruhig (Leuchtbalken gelb), danach wird ausgeglichen (grün).
     imu.startCalibration(50);
     Lev_Cal_Wait = true;
-    Serial.println("Gleichgewichtssinn: AN, kalibriere 1 s (Roboter nicht berühren) ...");
+    remote.println("Gleichgewichtssinn: AN, kalibriere 1 s (Roboter nicht berühren) ...");
   }
-  else {Serial.println(LEV_On ? "Gleichgewichtssinn: AN" : "Gleichgewichtssinn: AUS");}
-  if(PS4.isConnected())
-  {
-    if(!LEV_On) {PS4.setLed(0, 0, 255);}
-    else if(Lev_Cal_Wait) {PS4.setLed(255, 160, 0);}
-    else {PS4.setLed(0, 255, 0);}
-    PS4.sendToController();
-  }
+  else {remote.println(LEV_On ? "Gleichgewichtssinn: AN" : "Gleichgewichtssinn: AUS");}
+  setLightbar();
 }
 
 //Gleichgewichtssinn: Körper langsam in die Waagerechte nachführen
@@ -181,7 +224,8 @@ void levelUpdate(float dt)
   if(Lev_Cal_Wait && !imu.isCalibrating())
   {
     Lev_Cal_Wait = false;
-    if(PS4.isConnected()) {PS4.setLed(0, 255, 0); PS4.sendToController();}
+    if(LEV_On) {remote.println("Gleichgewichtssinn: Kalibrierung fertig");}
+    setLightbar();
   }
   //Während der Kalibrierung: Ausgleich festhalten, damit sich der Körper nicht bewegt
   //Schräglage nur aus dem Beschleunigungssensor, stark geglättet (läuft immer mit, damit sie beim Einschalten bereit ist)
@@ -333,7 +377,8 @@ void readController()
   if(share && !Share_prev)
   {
     bool ok = rec.save(imu.getErrTotal(), imu.getRejTotal());
-    Serial.println(ok ? "Flugschreiber: gespeichert" : "Flugschreiber: Speichern fehlgeschlagen");
+    remote.println(ok ? "Flugschreiber: gespeichert" : "Flugschreiber: Speichern fehlgeschlagen");
+    disp.message(ok ? "Aufzeichnung OK" : "Sichern Fehler");
     //Erfolg: einmal lang vibrieren, Fehler: stark vibrieren
     if(ok) {PS4.setRumble(0, 120);}
     else {PS4.setRumble(255, 255);}
@@ -359,6 +404,145 @@ void neutralCommands()
   //Ohne Controller kein Gleichgewichtssinn
   setLeveling(false);
   L1_prev = false;
+}
+
+////////////////
+// WLAN-MODUS //
+////////////////
+
+//Zwischen Controller- und WLAN-Modus umschalten (Taste Options, im Monitor: b = zurück)
+void setWlanMode(bool on)
+{
+  if(on == WLAN_Mode) {return;}
+  //Ohne Zugangsdaten in wlan.h bleibt der Controller-Modus
+  if(on && !remote.start())
+  {
+    disp.message("wlan.h leer");
+    return;
+  }
+  WLAN_Mode = on;
+  //Fahrbefehl der Tastatur zurücksetzen: Roboter bleibt zunächst stehen
+  Rem_last = 0;
+  Rem_dir = Vec3f();
+  Rem_turn = 0.0f;
+  if(on)
+  {
+    Rem_dz = 0.0f;
+    remote.println("Modus: WLAN (am Controller schaltet nur Options zurück)");
+    disp.message("WLAN-Modus");
+  }
+  else
+  {
+    remote.println("Modus: Controller");
+    //Bestätigung: Bein-LEDs blinken kurz violett
+    Led_blink_until = millis() + LED_Blink_Back_ms;
+    disp.message("Controller-Modus");
+    remote.stop();
+    //Gedrückt gehaltene Tasten nicht als neues Drücken werten
+    if(PS4.isConnected()) {L1_prev = PS4.L1(); Share_prev = PS4.Share();}
+  }
+  setLightbar();
+  //Bestätigung: kurz vibrieren
+  if(PS4.isConnected())
+  {
+    PS4.setRumble(0, 120);
+    PS4.sendToController();
+    Rumble_Off = millis() + 200;
+  }
+}
+
+//WLAN-Modus: Sollwerte aus der Tastatur
+//Fahren nur, solange Fahrtasten ankommen (gedrückt halten), sonst bleibt der Roboter stehen.
+//Das hält ihn auch an, wenn die Verbindung abreißt.
+void remoteCommands()
+{
+  bool moving = (Rem_last != 0) && (millis() - Rem_last < REM_Timeout_ms);
+  if(!moving)
+  {
+    Rem_last = 0;
+    Rem_dir = Vec3f();
+    Rem_turn = 0.0f;
+  }
+  Vec3f stride = Rem_dir * MOT_dX;
+  float turn = Rem_turn * REM_Turn * grad_in_rad(J_dPsi);
+  //Körperhaltung: neutral, nur die Höhe ist einstellbar
+  for(int i = 0; i < 3; i++)
+  {
+    Pose_Ang_tgt[i] = NTR_Euler_Ang[i];
+    Pose_Off_tgt[i] = NTR_V_off[i];
+  }
+  Pose_Off_tgt[2] += Rem_dz;
+  mot.setCommand(stride, turn, REM_Speed, MOT_dZ);
+  mot.setGait(J_gait);
+}
+
+//Hilfe im Monitor ausgeben
+void printHelp()
+{
+  remote.println("\n--- Tasten (Fahren nur im WLAN-Modus, Fahrtasten gedrückt halten) ---");
+  remote.println("w / s     vorwärts / rückwärts");
+  remote.println("a / d     seitwärts links / rechts");
+  remote.println("q / e     auf der Stelle drehen links / rechts");
+  remote.println("Leertaste sofort stehen bleiben");
+  remote.println("1 ... 4   Gangart: wave, quadpod, ripple, tripod");
+  remote.println("+ / -     Körper höher / tiefer");
+  remote.println("g         Gleichgewichtssinn an/aus");
+  remote.println("b         zurück in den Controller-Modus (am Controller: Options)");
+  remote.println("r / z / y Flugschreiber speichern / ausgeben / löschen (immer)");
+  remote.println("o         Zustand des Displays (immer)");
+  remote.println("?         diese Hilfe");
+  remote.printf("Modus: %s%s\n\n", WLAN_Mode ? "WLAN" : "Controller",
+                WLAN_Mode && !remote.isOnline() ? " (WLAN noch nicht verbunden)" : "");
+}
+
+//Eine Taste aus dem seriellen Monitor (USB) oder dem Netzwerk-Monitor auswerten
+void handleKey(int c)
+{
+  //Jede Taste schaltet das Display wieder ein
+  if(c >= ' ') {disp.activity();}
+  static const char *gait_name[4] = {"wave", "quadpod", "ripple", "tripod"};
+  switch(c)
+  {
+    //Flugschreiber und Hilfe: in beiden Modi
+    case 'r':
+    {
+      bool ok = rec.save(imu.getErrTotal(), imu.getRejTotal());
+      remote.println(ok ? "Flugschreiber: gespeichert" : "Flugschreiber: Speichern fehlgeschlagen");
+      disp.message(ok ? "Aufzeichnung OK" : "Sichern Fehler");
+      return;
+    }
+    case 'z': rec.dump(remote); return;
+    case 'y': rec.remove(remote); return;
+    case '?': printHelp(); return;
+    case 'o': disp.printStatus(remote); return;
+  }
+  //Alle anderen Tasten nur im WLAN-Modus
+  if(!WLAN_Mode) {return;}
+  switch(c)
+  {
+    case 'w': Rem_dir = Vec3f(1.0f, 0.0f, 0.0f);  Rem_turn = 0.0f;  Rem_last = millis(); break;
+    case 's': Rem_dir = Vec3f(-1.0f, 0.0f, 0.0f); Rem_turn = 0.0f;  Rem_last = millis(); break;
+    case 'a': Rem_dir = Vec3f(0.0f, 1.0f, 0.0f);  Rem_turn = 0.0f;  Rem_last = millis(); break;
+    case 'd': Rem_dir = Vec3f(0.0f, -1.0f, 0.0f); Rem_turn = 0.0f;  Rem_last = millis(); break;
+    case 'q': Rem_dir = Vec3f();                  Rem_turn = 1.0f;  Rem_last = millis(); break;
+    case 'e': Rem_dir = Vec3f();                  Rem_turn = -1.0f; Rem_last = millis(); break;
+    case ' ':
+      Rem_last = 0;
+      Rem_dir = Vec3f();
+      Rem_turn = 0.0f;
+      remote.println("Stopp");
+    break;
+    case '1': case '2': case '3': case '4':
+      J_gait = c - '1';
+      remote.printf("Gangart: %s\n", gait_name[J_gait]);
+    break;
+    case '+': case '-':
+      Rem_dz = clampf(Rem_dz + (c == '+' ? REM_dZ_Step : -REM_dZ_Step), -J_dZ_Offs_neg, J_dZ_Offs_pos);
+      remote.printf("Körperhöhe: %+.0f mm\n", Rem_dz);
+    break;
+    case 'g': setLeveling(!LEV_On); break;
+    case 'b': setWlanMode(false); break;
+  }
 }
 
 //Alle Bein-LEDs auf eine Farbe setzen
@@ -390,6 +574,9 @@ void setup()
   pos.setNtrPos();
   pos.goToPos();
 
+  //Statusanzeige (eigener I2C-Bus, unabhängig vom Lagesensor)
+  if(!disp.begin()) {Serial.println("Display: nicht gefunden");}
+
   //Lagesensor starten: kurz warten, bis die Servos die Neutralstellung erreicht haben,
   //dann den Gyro kalibrieren (Roboter muss dabei still stehen)
   delay(500);
@@ -406,6 +593,7 @@ void setup()
   //Übergabe der MAC-Adresse, welche auf dem Controller gespeichert ist
   PS4.begin(PS4_MAC);
   Serial.println("Press PS-Button to initialize PS4-Controller...");
+  Serial.println("Monitor: Taste ? = Hilfe, Options am Controller = WLAN-Modus");
   //This method receives as input our callback function
   PS4.attachOnConnect(onConnect);
 
@@ -433,8 +621,26 @@ void loop()
   // PS4-Controller //
   ////////////////////
 
+  //WLAN: Verbindung überwachen, Netzwerk-Monitor, OTA-Updates
+  remote.update();
+
   bool connected = PS4.isConnected();
-  if(connected) {readController();}
+  //Controller gerade verbunden: Leuchtbalken passend zum Modus setzen
+  if(connected && !PS4_was_connected) {setLightbar();}
+  //Options: zwischen Controller- und WLAN-Modus umschalten (beim Drücken)
+  bool options = connected && PS4.Options();
+  if(options && !Options_prev) {setWlanMode(!WLAN_Mode);}
+  Options_prev = options;
+  //L1 (Gleichgewichtssinn) wirkt auch im WLAN-Modus
+  if(WLAN_Mode && connected)
+  {
+    bool l1 = PS4.L1();
+    if(l1 && !L1_prev) {setLeveling(!LEV_On);}
+    L1_prev = l1;
+  }
+  //WLAN-Modus: Steuerung über die Tastatur, die übrigen Tasten des Controllers sind ohne Wirkung
+  if(WLAN_Mode) {remoteCommands();}
+  else if(connected) {readController();}
   //Wenn kein PS4-Controller verbunden ist, geht der Roboter weich in die Neutralposition
   else {neutralCommands();}
   //Vibration nach der Bestätigung wieder abschalten
@@ -444,13 +650,9 @@ void loop()
     if(connected) {PS4.setRumble(0, 0); PS4.sendToController();}
   }
 
-  //Befehle aus dem seriellen Monitor: d = Flugschreiber ausgeben, x = Aufzeichnung löschen
-  while(Serial.available())
-  {
-    char c = Serial.read();
-    if(c == 'd') {rec.dump();}
-    else if(c == 'x') {rec.remove();}
-  }
+  //Tasten aus dem seriellen Monitor (USB) und dem Netzwerk-Monitor (? = Hilfe)
+  int c;
+  while((c = remote.read()) >= 0) {handleKey(c);}
 
   ///////////////////////////////////
   // Bewegung von Basis und Beinen //
@@ -508,8 +710,23 @@ void loop()
   // Status-LEDs der Beine //
   ///////////////////////////
 
-  if(connected)
+  //Blinken nach dem Zurückschalten beendet?
+  if(Led_blink_until != 0 && (long)(millis() - Led_blink_until) >= 0) {Led_blink_until = 0;}
+  if((WLAN_Mode && !remote.isOnline()) || Led_blink_until != 0)
   {
+    //Violett blinkend: WLAN-Modus, bis die Verbindung zum Heimnetz steht,
+    //und kurz nach dem Zurückschalten in den Controller-Modus
+    int state = ((millis() / 500) % 2) ? 3 : 4;
+    if(state != Led_state)
+    {
+      setAllLeds(state == 4 ? CRGB(0, 0, 0) : CRGB(WLAN_Color[0] / 2, WLAN_Color[1] / 2, WLAN_Color[2] / 2));
+      Led_state = state;
+    }
+  }
+  //Controller verbunden oder WLAN verbunden: Status der Beine (grün / gelb / rot)
+  else if(connected || WLAN_Mode)
+  {
+    Led_state = 1;
     //RGB-Werte für die Bein-LEDs ermitteln
     //Debug-Modus: grün = OK, gelb = Servo am Anschlag, rot = Position nicht erreichbar
     for(int i = 0; i < A_BEINE; i++) {rgb.setRgbDebug(i, pos.getStatus(i), pos.getStatus(i, 0), pos.getStatus(i, 1), pos.getStatus(i, 2), 5);}
@@ -523,12 +740,36 @@ void loop()
     }
     FastLED.show();
   }
-  //Verbindung verloren: LEDs wieder blau
-  else if(PS4_was_connected)
+  //Kein Controller (oder Verbindung verloren): LEDs wieder blau
+  else if(Led_state != 0)
   {
     setAllLeds(CRGB(0, 0, 100));
+    Led_state = 0;
   }
   PS4_was_connected = connected;
+
+  /////////////////////
+  // Statusanzeige   //
+  /////////////////////
+
+  DispStatus ds;
+  ds.wlan_mode = WLAN_Mode;
+  ds.ps4 = connected;
+  ds.online = remote.isOnline();
+  if(ds.online)
+  {
+    snprintf(ds.ip, sizeof(ds.ip), "%s", remote.getIp());
+    ds.rssi = remote.getRssi();
+  }
+  ds.gait = J_gait;
+  ds.stick = Jl_menue;
+  ds.height = Pose_Off_tgt[2] - NTR_V_off.z;
+  ds.lev = LEV_On ? (Lev_Cal_Wait ? 1 : 2) : 0;
+  ds.roll = rad_in_grad(Lev_Meas[0]);
+  ds.nick = rad_in_grad(Lev_Meas[1]);
+  ds.imu_ok = imu.isValid();
+  ds.walking = !mot.isStanding();
+  disp.update(ds);
 
   #if DEBUG_TIMING
   static unsigned long t_max = 0;

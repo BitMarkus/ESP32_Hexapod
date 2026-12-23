@@ -62,9 +62,9 @@ class Recorder
   //Aufzeichnung in den Flash schreiben (Zähler der Sensorfehler werden mit gespeichert)
   bool save(unsigned long err_total, unsigned long rej_total);
   //Gespeicherte Aufzeichnung im seriellen Monitor ausgeben
-  void dump();
+  void dump(Print &out = Serial);
   //Gespeicherte Aufzeichnung löschen
-  void remove();
+  void remove(Print &out = Serial);
 };
 
 #endif
