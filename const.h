@@ -126,4 +126,30 @@ extern const float MOT_K_Down_Time;   //Zeit für das Abbremsen von voller Gesch
 extern const float POSE_Rate_Lin;     //[mm/s]
 extern const float POSE_Rate_Ang;     //[rad/s]
 
+/////////////////////////////////
+// LAGESENSOR / GLEICHGEWICHT  //
+/////////////////////////////////
+
+//Pins des Lagesensors GY-521 (MPU6050)
+extern const int IMU_SDA;
+extern const int IMU_SCL;
+//Einbaulage: Roboter-Achse[i] = Summe über j von IMU_Mount[i][j] * Sensor-Achse[j]
+extern const int IMU_Mount[3][3];
+//Montage-Schiefstand [Grad]: wird von den gemessenen Winkeln abgezogen
+extern const float IMU_Roll_Off;
+extern const float IMU_Nick_Off;
+//Komplementärfilter: Anteil des Gyros
+extern const float IMU_Alpha;
+
+//Regler für den Gleichgewichtssinn
+extern const float LEV_Tau;           //Glättung der Messung [s]
+extern const float LEV_Ki_Stand;      //Nachregel-Geschwindigkeit im Stand [1/s]
+extern const float LEV_Ki_Walk;       //Nachregel-Geschwindigkeit beim Laufen [1/s]
+extern const float LEV_Rate_Max;      //Höchste Nachführgeschwindigkeit [rad/s]
+extern const float LEV_Start;         //Ab dieser Schräglage wird korrigiert [rad]
+extern const float LEV_Stop;          //Unter dieser Schräglage wird festgehalten [rad]
+extern const float LEV_Max;           //Größter Ausgleichswinkel [rad]
+extern const float LEV_Max_Total;     //Größte Körperneigung insgesamt (Stick + Ausgleich) [rad]
+extern const float LEV_Rate_Off;      //Rückkehr nach dem Ausschalten [rad/s]
+
 #endif

@@ -184,3 +184,49 @@ const float MOT_K_Down_Time = 0.15f;   //[s]
 //Rampen für die Körperhaltung (Neigen, Verschieben, Heben)
 const float POSE_Rate_Lin = 100.0f;                  //[mm/s]
 const float POSE_Rate_Ang = 60.0f * (3.14159265f / 180.0f);   //[rad/s]
+
+/////////////////////////////////
+// LAGESENSOR / GLEICHGEWICHT  //
+/////////////////////////////////
+
+//Pins des Lagesensors GY-521 (MPU6050), wie am Roboter verkabelt
+const int IMU_SDA = 22;
+const int IMU_SCL = 21;
+//Einbaulage: Der Sensor ist über Kopf montiert (Chip zeigt nach unten), umgedreht um seine Y-Achse
+//-> y bleibt, x und z drehen das Vorzeichen um (am Roboter mit ESP32_Gyro_Test geprüft)
+const int IMU_Mount[3][3] =
+{
+  {-1, 0,  0},
+  { 0, 1,  0},
+  { 0, 0, -1}
+};
+//Montage-Schiefstand [Grad], gemessen auf ebenem Boden mit ESP32_Gyro_Test (Befehl n)
+//Roll + = linke Seite höher, Nick + = Vorderseite höher
+const float IMU_Roll_Off = 0.97f;
+const float IMU_Nick_Off = -3.57f;
+//Komplementärfilter: Anteil des Gyros bei 50 Hz
+//0.98: Der Gyro bestimmt die schnelle Bewegung, der Beschleunigungssensor korrigiert die Drift in ca. 1 s
+//(Der Beschleunigungssensor allein wird durch jede Beinbewegung gestört)
+const float IMU_Alpha = 0.98f;
+
+//Regler für den Gleichgewichtssinn: messen, langsam korrigieren, festhalten
+//Am Boden brummen die belasteten Servos. Jede neue Sollposition lässt sie erneut nachregeln,
+//das verstärkt das Brummen (Messrauschen im Test ca. 3-fach) und der Regler jagt dem Rauschen hinterher.
+//Deshalb wird nur korrigiert, wenn die Schräglage deutlich ist, und danach wird die Haltung festgehalten.
+//Gemessen wird nur mit dem Beschleunigungssensor, stark geglättet (Gyro-Nullpunkt wandert unter Vibration)
+const float LEV_Tau = 1.0f;           //Glättung der Messung [s]
+//Pro Sekunde wird die Körperneigung um Ki mal die gemessene Schräglage nachgeführt
+const float LEV_Ki_Stand = 0.5f;      //[1/s]
+const float LEV_Ki_Walk = 0.3f;       //[1/s]
+//Höchste Nachführgeschwindigkeit
+const float LEV_Rate_Max = 2.0f * (3.14159265f / 180.0f);     //[rad/s]
+//Ab dieser Schräglage wird korrigiert ...
+const float LEV_Start = 1.5f * (3.14159265f / 180.0f);        //[rad]
+//... bis sie kleiner als diese ist, dann wird die Haltung festgehalten
+const float LEV_Stop = 0.4f * (3.14159265f / 180.0f);         //[rad]
+//Größter Ausgleichswinkel
+const float LEV_Max = 12.0f * (3.14159265f / 180.0f);        //[rad]
+//Größte Körperneigung insgesamt (Stick + Ausgleich)
+const float LEV_Max_Total = 15.0f * (3.14159265f / 180.0f);  //[rad]
+//Nach dem Ausschalten kehrt der Körper mit dieser Geschwindigkeit in die normale Haltung zurück
+const float LEV_Rate_Off = 10.0f * (3.14159265f / 180.0f);   //[rad/s]
