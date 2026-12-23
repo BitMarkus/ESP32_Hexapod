@@ -101,8 +101,6 @@ extern const float MOT_dX;
 extern const float MOT_dX_Range;
 //Konstante für die Schritthöhe [mm]
 extern const float MOT_dZ;
-//Höchste Schritthöhe mit ganz gedrückter R2-Taste [mm]
-extern const float MOT_dZ_max;
 
 //Takt der Bewegungssteuerung
 extern const int MOT_dt_ms;         //[ms]

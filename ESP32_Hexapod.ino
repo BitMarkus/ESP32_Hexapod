@@ -159,6 +159,15 @@ void readController()
     break;
   }
 
+  //Rechte analoge Schultertaste (0-255): "Turbo"
+  //Vergrößert die Schrittweite stufenlos von der eingestellten Schrittweite (MOT_dX bzw. linker Stick)
+  //bis zur maximalen Schrittweite (MOT_dX + MOT_dX_Range = 90 mm)
+  float step_width_max = MOT_dX + MOT_dX_Range;
+  if(step_width < step_width_max)
+  {
+    step_width += (PS4.R2Value() / 255.0f) * (step_width_max - step_width);
+  }
+
   /// Rechter Joystick ///
 
   //Vektor beschreibt die x- und y-Position des analogen Joysticks (-128 bis 127)
@@ -180,8 +189,9 @@ void readController()
 
   //Linke analoge Schultertaste (0-255): hebt den Körper an
   Pose_Off_tgt[2] = NTR_V_off.z + (PS4.L2Value() / 255.0f) * J_dZ_Offs_pos;
-  //Rechte analoge Schultertaste (0-255): erhöht die Schritthöhe beim Laufen (MOT_dZ bis MOT_dZ_max: 30 bis 35 mm)
-  float step_hight = MOT_dZ + (PS4.R2Value() / 255.0f) * (MOT_dZ_max - MOT_dZ);
+  //Schritthöhe beim Laufen: fest MOT_dZ
+  //(Die rechte Schultertaste vergrößert die Schrittweite, siehe oben)
+  float step_hight = MOT_dZ;
 
   /// Pfeiltasten ///
 

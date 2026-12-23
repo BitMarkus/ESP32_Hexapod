@@ -148,12 +148,9 @@ const float MOT_dX = 60.0f; //60.0
 const float MOT_dX_Range = 30.0f;
 //Konstante für die Schritthöhe, bzw. die Auslenkung nach oben [mm]
 //gemessen vom Boden, für jedes Bein gleich
+//Höchstens ca. 35 mm: Darüber erreicht das Bein in der Luft bei großer Schrittweite (90 mm)
+//nicht mehr jede Position (die mittleren Beine kommen zu nah an die Hüfte, bzw. Servos laufen an den Anschlag)
 const float MOT_dZ = 30.0f; //30.0
-//Höchste Schritthöhe mit ganz gedrückter R2-Taste [mm]
-//35 mm: In der Simulation in allen Gaits, Richtungen und Körperhöhen erreichbar
-//Darüber erreicht das Bein in der Luft bei großer Schrittweite nicht mehr jede Position
-//(die mittleren Beine kommen zu nah an die Hüfte, bzw. Servos laufen an den Anschlag)
-const float MOT_dZ_max = 35.0f;
 
 //Takt der Bewegungssteuerung: alle 20 ms (50 Hz) wird eine neue Position berechnet und gesendet
 //Die Geschwindigkeit wird nicht mehr über die Wartezeit, sondern über die Schrittdauer gesteuert
